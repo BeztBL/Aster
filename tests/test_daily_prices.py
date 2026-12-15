@@ -55,7 +55,8 @@ class DailyPricesTest(unittest.TestCase):
         return {"name": "Example", "in": price, "cr": price / 10, "cw": price * 1.25, "out": price * 5}
 
     def use(self, day, key, model="vendor/model"):
-        event = self.now.replace(day=day, hour=1)
+        # Midnight is already visible to the 00:01 and 00:20 pricing polls.
+        event = self.now.replace(day=day, hour=0, minute=0)
         self.usage.setdefault("codex:one", {"app": "codex", "steps": []})["steps"].append(
             {"k": key, "m": model, "t": event.timestamp(), "in": 1_000_000, "cr": 100_000, "cw": 50_000, "out": 10_000}
         )

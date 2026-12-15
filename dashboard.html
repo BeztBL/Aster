@@ -29,6 +29,7 @@
     --warn-soft: rgba(247, 163, 90, 0.14);
     --danger: #ff6b70;
     --c-cached: #9a8cff;
+    --c-write: #f385ad;
     --c-uncached: #46c3f2;
     --c-output: #f5c04e;
     --h0: rgba(255, 255, 255, 0.045);
@@ -63,6 +64,7 @@
       --warn-soft: rgba(219, 116, 13, 0.10);
       --danger: #e0353b;
       --c-cached: #6d5cf0;
+      --c-write: #cb4379;
       --c-uncached: #0ea5e9;
       --c-output: #e2920f;
       --h0: rgba(15, 23, 42, 0.055);
@@ -129,6 +131,15 @@
   .cache-facts b { color: var(--text-2); font-weight: 600; }
   .cache-facts .saving b { color: var(--good); }
   .facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .recent:not([hidden]) {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px;
+    margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10.5px;
+  }
+  .recent-window { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+  .recent-window::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+  .recent.has-usage .recent-window::before { background: var(--good); }
+  .recent-window b { color: var(--text); font-weight: 600; }
+  #recentTime { margin-left: auto; }
   .distribution { margin-top: 13px; }
   .distribution-label { color: var(--muted); font-size: 10px; margin-bottom: 4px; }
   .scope-mix { display: flex; gap: 2px; height: 5px; background: var(--panel-2); border-radius: 5px; overflow: hidden; }
@@ -144,7 +155,7 @@
   .codex-accts-head .distribution-label { margin-bottom: 0; }
   .acct-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
   .acct-chip {
-    display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 99px;
+    display: inline-flex; max-width: 100%; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 99px;
     border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2);
     font: 500 10.5px -apple-system, "PingFang SC", sans-serif; cursor: pointer;
     transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -153,6 +164,8 @@
   .acct-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
   .acct-chip.dim { opacity: 0.58; }
   .acct-chip i { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .acct-chip i + span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-chip b, .acct-tag { flex-shrink: 0; }
   .acct-chip b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
   .acct-tag { font-size: 9px; font-weight: 650; padding: 0 4px; border-radius: 4px; background: var(--hover); color: var(--muted); line-height: 1.45; }
   .acct-chip.active .acct-tag { background: var(--accent); color: #fff; }
@@ -166,7 +179,7 @@
   #mixTotal { margin-left: auto; color: var(--text-2); font-weight: 600; }
   .meter { display: flex; gap: 2px; height: 4px; margin-top: 14px; border-radius: 99px; overflow: hidden; background: var(--panel-2); }
   .meter i { display: block; height: 100%; border-radius: 99px; flex: 0 1 auto; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 7px 0 2px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; margin: 7px 0 2px; }
   .stat .k { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; }
   .stat .k i { width: 6px; height: 2px; border-radius: 2px; flex-shrink: 0; }
   .stat .v { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
@@ -298,6 +311,11 @@
   .switch span::before { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::before { transform: translateX(14px); }
+  @media (max-width: 374px) {
+    .title-block { flex-direction: column; gap: 0; }
+    .chart-head { flex-wrap: wrap; gap: 5px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
 </style>
 </head>
 <body>
@@ -328,6 +346,11 @@
     </div>
     <div class="facts" id="heroFacts"></div>
     <div class="note" id="codexProfileNote" hidden></div>
+    <div class="note" id="codexEstimateNote" hidden></div>
+    <div class="recent tn" id="recentActivity" hidden>
+      <span class="recent-window"><span id="recentLabel"></span><b id="recentCount"></b></span>
+      <span id="recentTime"></span>
+    </div>
     <div class="distribution">
       <div class="distribution-label" id="shareLabel"></div>
       <div class="scope-mix" id="scopeMix" aria-hidden="true"></div>
@@ -343,7 +366,7 @@
   </section>
 
   <section class="panel">
-    <div class="p-head">
+    <div class="p-head chart-head">
       <div class="p-title" id="chartTitle"></div>
       <div class="tools">
         <div class="pills" id="granPills"></div>
@@ -459,9 +482,14 @@
       ranges: { today: '今日', '24h': '24 小时', '7d': '近 7 天', month: '本月', all: '总计' },
       rangeLong: { today: '今日', '24h': '过去 24 小时', '7d': '近 7 天', month: '本月', all: '历史累计' },
       scopes: { all: '全平台', agy: 'Antigravity', claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', dsh: 'DeepSeek', xai: 'xAI' },
-      lblUncached: '未缓存输入', lblCached: '缓存输入', lblOutput: '输出/思考', lblTotal: '总吞吐',
+      lblUncached: '未缓存输入', lblRead: '缓存读取', lblWrite: '缓存写入', lblOutput: '输出/思考',
+      recentLabel: '近 5 分钟', recentCount: n => `${n} Token`, recentTime: ago => `最近记录 ${ago}`,
+      noActivity: '暂无 Token 明细', justNow: '刚刚',
+      recentHelp: '近 5 分钟、最近记录和分时图表只统计有明确事件时间的记录，不含官网补录、数据库汇总和因时间缺失而估算的记录。',
+      codexEstimateNote: n => `Codex 数据库汇总了 ${n} Token，构成和时间为估算值。近 5 分钟和分时图表不含这部分用量。`,
       cacheHit: p => `缓存命中 <b>${p}%</b>`,
-      codexProfileNote: (days, tokens, usd) => `含官网补录 ${days} 天 · ${tokens} token · 等效 $${usd}`,
+      hitHelp: '命中率按缓存读取量占全部输入的比例计算，缓存写入不算命中。',
+      codexProfileNote: (days, tokens, usd) => `含 OpenAI 官网补录 ${days} 天 · ${tokens} Token · 等效 $${usd}`,
       heatTitle: rg => `${rg} · 活动分布`,
       peak: '峰值时段', active: '活跃时段', cumTok: '区间累计', cumUsd: '区间费用',
       less: '少', more: '多', upcoming: '未到时段',
@@ -501,7 +529,7 @@
       codexApiTitle: name => `${name} · API 累计消耗`,
       codexAcctSubFoot: (used, fee) => `本月 API 等效估值 $${used}，参考月费 $${fee}`,
       footerSummary: (tot, c) => `已归档 ${tot} 会话 · AGY ${c.agy || 0} · Claude ${c.claude || 0} · Codex ${c.codex || 0}${c.gemini ? ` · Gemini CLI ${c.gemini}` : ''} · DSH ${c.dsh || 0}${c.xai ? ` · xAI ${c.xai}` : ''}`,
-      ttTotal: '时段小计', ttCached: '缓存输入', ttUncached: '未缓存输入', ttOutput: '输出/思考', ttCum: '区间累计'
+      ttTotal: '时段小计', ttCached: '缓存读写', ttUncached: '未缓存输入', ttOutput: '输出/思考', ttCum: '区间累计'
     },
     en: {
       appTitle: 'AI Coding Usage', settingsTitle: 'Settings',
@@ -521,9 +549,14 @@
       ranges: { today: 'Today', '24h': '24h', '7d': '7 days', month: 'Month', all: 'All' },
       rangeLong: { today: 'Today', '24h': 'Last 24h', '7d': 'Last 7 days', month: 'This month', all: 'All time' },
       scopes: { all: 'All apps', agy: 'Antigravity', claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', dsh: 'DeepSeek', xai: 'xAI' },
-      lblUncached: 'Uncached', lblCached: 'Cached', lblOutput: 'Output', lblTotal: 'Total',
+      lblUncached: 'Uncached', lblRead: 'Cache read', lblWrite: 'Cache write', lblOutput: 'Output',
+      recentLabel: 'Last 5 min', recentCount: n => `${n} ${n === '1' ? 'token' : 'tokens'}`,
+      recentTime: ago => `Last logged ${ago}`, noActivity: 'No token events', justNow: 'just now',
+      recentHelp: 'The 5-minute total, last logged event and intraday charts exclude OpenAI profile imports, database totals and records with estimated event times.',
+      codexEstimateNote: n => `Includes ${n} tokens from the Codex database. Their breakdown and timing are estimated. The last 5 minutes and intraday charts exclude them.`,
       cacheHit: p => `Cache hit <b>${p}%</b>`,
-      codexProfileNote: (days, tokens, usd) => `Includes ${days} days from OpenAI · ${tokens} tokens · $${usd} equivalent`,
+      hitHelp: 'Cache reads as a share of all input tokens. Cache writes count as input only.',
+      codexProfileNote: (days, tokens, usd) => `OpenAI profile · ${days} ${days === 1 ? 'day' : 'days'} · ${tokens} tokens · $${usd} equivalent`,
       heatTitle: rg => `${rg} · Activity`,
       peak: 'Peak slot', active: 'Active slots', cumTok: 'Window total', cumUsd: 'Window spend',
       less: 'Less', more: 'More', upcoming: 'Upcoming',
@@ -544,8 +577,8 @@
       archiveTitle: sc => `${sc} local archive`,
       archiveFoot: (cnt, tok, unc) => `${cnt} archived sessions · ${tok} tokens ($${unc} uncached)`,
       modelTitle: (sc, rg) => `${sc} · ${rg} by model`,
-      modelCount: n => `${n} models`,
-      stepUnit: n => `${n} st`,
+      modelCount: n => `${n} ${n === 1 ? 'model' : 'models'}`,
+      stepUnit: n => `${n} ${n === 1 ? 'step' : 'steps'}`,
       fbBadge: 'Est.',
       xaiImport: 'Import CSV', xaiTitle: 'xAI usage import', xaiEvents: 'Details',
       xaiDetails: n => `${n.toLocaleString('en-US')} records · Bot uses Grok 4.7 pricing`,
@@ -563,7 +596,7 @@
       codexApiTitle: name => `${name} · API total`,
       codexAcctSubFoot: (used, fee) => `API value this month: $${used}. Reference monthly fee: $${fee}.`,
       footerSummary: (tot, c) => `${tot} archived · AGY ${c.agy || 0} · Claude ${c.claude || 0} · Codex ${c.codex || 0}${c.gemini ? ` · Gemini CLI ${c.gemini}` : ''} · DSH ${c.dsh || 0}${c.xai ? ` · xAI ${c.xai}` : ''}`,
-      ttTotal: 'Slot total', ttCached: 'Cached in', ttUncached: 'Uncached in', ttOutput: 'Output', ttCum: 'Cumulative'
+      ttTotal: 'Slot total', ttCached: 'Cache R/W', ttUncached: 'Uncached in', ttOutput: 'Output', ttCum: 'Cumulative'
     }
   };
 
@@ -815,7 +848,10 @@
     const sources = Array.isArray(DATA.detectedSources) ? DATA.detectedSources : [];
     const panel = $('detectedSources');
     panel.hidden = !sources.length;
-    if (!sources.length) return;
+    if (!sources.length) {
+      $('sourceList').replaceChildren();
+      return;
+    }
     $('sourceTitle').textContent = t.sourceTitle;
     $('sourceNote').textContent = t.sourceNote;
     $('sourceCount').textContent = t.sourceCount(sources.length);
@@ -826,7 +862,7 @@
       const title = document.createElement('div');
       title.className = 'source-name';
       const client = CLIENT_LABELS.get(source.client) || source.client;
-      const suffix = source.accountSuffix ? '…' + String(source.accountSuffix).slice(-8) : '';
+      const suffix = !DATA.privacyMode && source.accountSuffix ? '…' + String(source.accountSuffix).slice(-8) : '';
       title.textContent = [client, source.profile, suffix].filter(Boolean).join(' · ');
       const detail = document.createElement('div');
       detail.className = 'source-provider';
@@ -865,12 +901,14 @@
     const sec = $('codexAccountSection');
     const accounts = codexAccountsList();
     const scopes = (DATA && DATA.codexAccountScopes) || {};
+    if (CURRENT_CODEX_ACCOUNT !== 'all' &&
+        (!scopes[CURRENT_CODEX_ACCOUNT] || !codexAcctMeta(CURRENT_CODEX_ACCOUNT))) {
+      CURRENT_CODEX_ACCOUNT = 'all';
+    }
     if (CURRENT_SCOPE !== 'codex' || !accounts.length) {
       sec.hidden = true;
+      $('codexAcctChips').replaceChildren();
       return;
-    }
-    if (CURRENT_CODEX_ACCOUNT !== 'all' && !scopes[CURRENT_CODEX_ACCOUNT]) {
-      CURRENT_CODEX_ACCOUNT = 'all';
     }
     const t = T();
     const total = (DATA.scopes.codex && DATA.scopes.codex.ranges && DATA.scopes.codex.ranges[CURRENT_RANGE]) || {};
@@ -881,11 +919,16 @@
     const items = accounts.map((acct, idx) => {
       const range = (scopes[acct.key] && scopes[acct.key].ranges && scopes[acct.key].ranges[CURRENT_RANGE]) || {};
       return { acct, idx, color: codexAcctColor(acct, idx), range, amount: num(range[field]) };
-    }).filter(x => x.amount > 0 || x.acct.kind === 'account' || x.acct.kind === 'api');
+    }).filter(x => num(x.range.totalTokens) > 0 || x.amount > 0 || x.acct.key === CURRENT_CODEX_ACCOUNT ||
+      x.acct.kind === 'account' || x.acct.kind === 'api');
 
-    const showBar = items.length >= 2 || items.some(x => x.acct.kind === 'account' || x.acct.kind === 'api');
-    sec.hidden = !showBar;
-    if (sec.hidden) return;
+    // Keep a way back to all accounts when a selected profile has no usage in a new range.
+    sec.hidden = CURRENT_CODEX_ACCOUNT === 'all' && items.length < 2 &&
+      !items.some(x => x.acct.kind === 'account' || x.acct.kind === 'api');
+    if (sec.hidden) {
+      $('codexAcctChips').replaceChildren();
+      return;
+    }
 
     $('codexAcctLabel').textContent = t.codexAcctShare;
     const activeBars = items.filter(x => x.amount > 0 && denom > 0).sort((a, b) => b.amount - a.amount);
@@ -903,7 +946,7 @@
         : acct.isActive ? `<span class="acct-tag">${t.codexAcctActive}</span>` : '';
       const q = acct.usage;
       const qTip = q && q.fiveHourRemaining != null ? ` · 5h ${q.fiveHourRemaining}% / 7d ${q.weeklyRemaining ?? '?'}%` : '';
-      const tip = `${codexAcctLabel(acct)}${acct.email ? ' (' + acct.email + ')' : ''} · $${num(range.actualUSD).toFixed(2)} · ${fmtCompact(range.totalTokens)} Tokens · ${num(range.conversationCount)} convs${qTip}`;
+      const tip = `${codexAcctLabel(acct)} · $${num(range.actualUSD).toFixed(2)} · ${fmtCompact(range.totalTokens)} Tokens · ${num(range.conversationCount)} convs${qTip}`;
       return `<button type="button" class="acct-chip${sel ? ' active' : ''}${amount <= 0 && !sel ? ' dim' : ''}" title="${escapeHtml(tip)}" data-account="${escapeHtml(acct.key)}" aria-pressed="${sel}">` +
         `<i style="background:${color}"></i><span>${name}</span>${tag}${pctTxt ? `<b>${pctTxt}</b>` : ''}</button>`;
     }).join('');
@@ -964,6 +1007,31 @@
     return { scObj, s: ranges[CURRENT_RANGE] || ranges.month || {} };
   }
 
+  function renderActivity(t, activity) {
+    const row = $('recentActivity');
+    row.hidden = !activity || !Number.isFinite(DATA.asOf) || !Number.isFinite(activity.tokens5m);
+    if (row.hidden) return;
+    const { tokens5m, lastAt } = activity;
+    row.title = t.recentHelp;
+    row.classList.toggle('has-usage', tokens5m > 0);
+    $('recentLabel').textContent = t.recentLabel;
+    $('recentCount').textContent = t.recentCount(tokens5m.toLocaleString(LANG));
+    const time = $('recentTime');
+    if (!Number.isFinite(lastAt) || lastAt <= 0 || lastAt > DATA.asOf) {
+      time.textContent = t.noActivity;
+      time.title = '';
+      return;
+    }
+    // Keep the relative time aligned with the same snapshot as the rolling total.
+    const age = DATA.asOf - lastAt;
+    const [unit, seconds] = age < 60 ? ['second', 1] : age < 3600 ? ['minute', 60]
+      : age < 86400 ? ['hour', 3600] : ['day', 86400];
+    const ago = age < 5 ? t.justNow
+      : new Intl.RelativeTimeFormat(LANG, { style: 'short' }).format(-Math.floor(age / seconds), unit);
+    time.textContent = t.recentTime(ago);
+    time.title = new Date(lastAt * 1000).toLocaleString(LANG);
+  }
+
   function render() {
     if (!DATA || !DATA.scopes) return;
     const t = T();
@@ -971,6 +1039,7 @@
     renderCodexAccounts();
     renderDetectedSources(t);
     const { scObj, s } = currentSlice();
+    renderActivity(t, scObj.activity);
     const activeCodexAcct = (CURRENT_SCOPE === 'codex' && CURRENT_CODEX_ACCOUNT !== 'all') ? codexAcctMeta(CURRENT_CODEX_ACCOUNT) : null;
     const scLabel = activeCodexAcct
       ? `${t.scopes.codex} · ${codexAcctLabel(activeCodexAcct)}`
@@ -992,23 +1061,28 @@
       $('heroUSD').innerHTML = `<span class="cur">$</span><span class="int">${Number(i).toLocaleString('en-US')}</span><span class="dec">.${d}</span>`;
     }
 
-    const inT = num(s.inputTokens), cr = num(s.cacheReadTokens), out = num(s.outputTokens);
-    const total = num(s.totalTokens) || inT + cr + out;
-    const hit = (inT + cr) > 0 ? Math.round(cr / (inT + cr) * 100) : 0;
+    const inT = num(s.inputTokens), cr = num(s.cacheReadTokens), cw = num(s.cacheWriteTokens), out = num(s.outputTokens);
+    const inputTotal = inT + cr + cw;
+    const total = num(s.totalTokens) || inputTotal + out;
+    // Previous engines reported reads and writes together, so their hit rate is unknown.
+    const splitCache = s.cacheWriteTokens != null;
     const cacheFacts = [];
     if (noQuotes) cacheFacts.push(`<span>${t.noQuote}</span>`);
     else if (num(s.uncachedUSD) > 0) cacheFacts.push(`<span class="saving">${t.savedPct(num(s.savedPercent))}</span>`);
-    if (inT + cr > 0) cacheFacts.push(`<span>${t.cacheHit(hit)}</span>`);
+    if (splitCache && inputTotal > 0) {
+      cacheFacts.push(`<span title="${t.hitHelp}">${t.cacheHit(Math.round(cr / inputTotal * 100))}</span>`);
+    }
     $('cacheFacts').innerHTML = cacheFacts.join('');
     const facts = [];
     facts.push(`<span title="${unpriced ? escapeHtml(t.xaiHelp) : ''}">${noQuotes ? t.unpriced(unpriced) : t.uncachedPrice(num(s.uncachedUSD).toFixed(2)) + (unpriced ? ' · ' + t.unpriced(unpriced) : '')}</span>`);
     facts.push(`<span>${CURRENT_SCOPE === 'xai' ? t.xaiRecords(steps) : t.convSteps(num(s.conversationCount), steps)}</span>`);
     $('heroFacts').innerHTML = facts.join('');
 
-    const sum = inT + cr + out;
-    const parts = [['c-cached', cr, t.lblCached], ['c-uncached', inT, t.lblUncached], ['c-output', out, t.lblOutput]];
-    $('mixBar').innerHTML = sum > 0 ? parts.filter(p => p[1] > 0)
-      .map(p => `<i style="width:${(p[1] / sum * 100).toFixed(2)}%;min-width:3px;background:var(--${p[0]})"></i>`).join('') : '';
+    const parts = [['c-uncached', inT, t.lblUncached], ['c-cached', cr, splitCache ? t.lblRead : t.ttCached]];
+    if (splitCache) parts.push(['c-write', cw, t.lblWrite]);
+    parts.push(['c-output', out, t.lblOutput]);
+    $('mixBar').innerHTML = parts.filter(p => p[1] > 0)
+      .map(p => `<i style="flex:${p[1]} 1 0;min-width:3px;background:var(--${p[0]})"></i>`).join('');
     $('mixStats').innerHTML = parts.map(p =>
       `<div class="stat"><div class="k"><i style="background:var(--${p[0]})"></i>${p[2]}</div><div class="v">${fmtCompact(p[1])}</div></div>`
     ).join('');
@@ -1016,8 +1090,11 @@
     $('mixTotal').textContent = fmtCompact(total);
 
     const note = $('codexProfileNote');
-    note.hidden = CURRENT_SCOPE !== 'codex' || !s.profileDays;
+    note.hidden = !s.profileDays;
     if (!note.hidden) note.textContent = t.codexProfileNote(s.profileDays, fmtCompact(s.profileTokens), num(s.profileUSD).toFixed(2));
+    const estimate = $('codexEstimateNote');
+    estimate.hidden = !(num(s.estimatedTokens) > 0);
+    if (!estimate.hidden) estimate.textContent = t.codexEstimateNote(fmtCompact(s.estimatedTokens));
 
     renderChart();
     renderMiddle(t, s, scObj, scLabel);

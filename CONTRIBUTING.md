@@ -14,6 +14,8 @@ Thank you for your interest in contributing to **AI Usage Hub**!
 python3 -m unittest discover -s tests -v
 ```
 
+For an optional dashboard check, run `node tests/dashboard_smoke.cjs` with Playwright and Chromium installed. Set `CHROME_PATH` to use an existing Chrome executable. The test uses synthetic data.
+
 On macOS, also verify the Universal Cocoa menu bar build:
 
 ```bash

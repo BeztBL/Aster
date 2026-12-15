@@ -82,9 +82,11 @@ def _step(message, fallback):
         return None
     model = message.get("model")
     match = MODEL_NAME.fullmatch(model) if isinstance(model, str) else None
+    epoch = _time(message.get("timestamp"), None)
     return {
         "k": key,
-        "t": _time(message.get("timestamp"), fallback),
+        "t": fallback if epoch is None else epoch,
+        **({"timeEstimated": True} if epoch is None else {}),
         "m": match[1].lower() if match else "gemini-unknown",
         "in": uncached,
         "cr": cached,

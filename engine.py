@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 import csv
+import hashlib
 import json
 import math
 import os
@@ -15,7 +16,12 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from html import escape
 
-from compat import atomic_write_text, default_data_dir, file_lock, mask_email, open_zstd_text
+# The macOS CSV importer uses Python's isolated mode, which omits the
+# script directory. Load the other bundled modules from this directory only.
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from compat import atomic_write_text, default_data_dir, file_lock, mask_email, open_zstd_text, zstd_session
 from discovery import claude_homes, codex_homes, discover_sources, safe_provider
 from gemini_usage import sync_gemini_entries
 
@@ -35,7 +41,7 @@ GEMINI_DIR = os.environ.get("GEMINI_HOME") or os.path.join(HOME, ".gemini")
 BRAIN_DIR = os.path.join(GEMINI_DIR, "antigravity", "brain")
 TASKS_DIR = os.path.join(GEMINI_DIR, "tasks")
 CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or ""
-CODEX_ACCOUNT_META_VERSION = 2
+CODEX_ACCOUNT_META_VERSION = 3
 DSH_PROJCACHE_DIR = os.environ.get("AI_USAGE_HUB_DSH_SESSIONS") or os.path.join(
     HOME, ".dsh", "storages", "session_projcache", "sessions"
 )
@@ -463,10 +469,24 @@ class DailyPriceResolver:
         return clean_display_name(target, entry) if target.startswith("deepseek/") and entry else None
 
 
+def _event_time(timestamp):
+    if not isinstance(timestamp, str) or not timestamp:
+        return None
+    try:
+        # Python 3.9 accepts only 3 or 6 fractional digits. The ledger stores
+        # milliseconds, so normalize shorter and nanosecond values alike.
+        if timestamp[19:20] == ".":
+            timestamp = re.sub(r"(?<=\.)[0-9]+", lambda m: (m[0] + "00")[:3], timestamp, count=1)
+        return datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 # MARK: - Source 1: Antigravity Parser
 
-# Reparse surviving transcripts when model attribution changes.
-AGY_PARSER_VERSION = 2
+# Reparse surviving transcripts when model or timestamp attribution changes.
+AGY_PARSER_VERSION = 3
+CLAUDE_PARSER_VERSION = 1
 MODEL_SELECTION_CHANGE = re.compile(
     r"^The user changed setting `Model Selection` from [^\r\n]+? to "
     r"(?P<model>[\w][\w .:/()+-]{0,159}?)\.(?:[ \t]|$)",
@@ -516,14 +536,10 @@ def parse_agy_file(fpath, conv_id, fsize, mtime):
             out = int(obj.get("output_tokens") or 0)
             if inp > 0 or cr > 0 or out > 0:
                 s_idx = str(obj.get("step_index") if obj.get("step_index") is not None else len(steps))
-                epoch = mtime
-                ts_str = obj.get("created_at")
-                if isinstance(ts_str, str) and ts_str:
-                    try:
-                        epoch = datetime.fromisoformat(ts_str.replace("Z", "+00:00")).timestamp()
-                    except Exception:
-                        pass
-                steps.append({"k": s_idx, "t": round(epoch, 3), "m": current_model, "in": inp, "cr": cr, "cw": 0, "out": out})
+                epoch = _event_time(obj.get("created_at"))
+                steps.append({"k": s_idx, "t": round(mtime if epoch is None else epoch, 3),
+                              **({"timeEstimated": True} if epoch is None else {}),
+                              "m": current_model, "in": inp, "cr": cr, "cw": 0, "out": out})
 
     return {"id": f"agy:{conv_id}", "parserVersion": AGY_PARSER_VERSION, "app": "agy", "title": first_prompt or f"AGY {conv_id[:8]}", "size": fsize, "mtime": round(mtime, 3), "steps": steps}
 
@@ -575,27 +591,24 @@ def parse_claude_file(fpath, conv_id, fsize, mtime):
                 continue
 
             mid = str(msg.get("id") or obj.get("uuid") or len(order))
-            epoch = mtime
-            ts_str = obj.get("timestamp")
-            if isinstance(ts_str, str) and ts_str:
-                try:
-                    epoch = datetime.fromisoformat(ts_str.replace("Z", "+00:00")).timestamp()
-                except Exception:
-                    pass
-
+            epoch = _event_time(obj.get("timestamp"))
             if mid not in by_msg_id:
                 order.append(mid)
-                by_msg_id[mid] = {"k": mid, "t": round(epoch, 3), "m": model, "in": inp, "cr": cr, "cw": cw, "out": out}
+                by_msg_id[mid] = {"k": mid, "t": round(mtime if epoch is None else epoch, 3),
+                                  **({"timeEstimated": True} if epoch is None else {}),
+                                  "m": model, "in": inp, "cr": cr, "cw": cw, "out": out}
             else:
                 prev = by_msg_id[mid]
                 prev["in"] = max(prev["in"], inp)
                 prev["cr"] = max(prev["cr"], cr)
                 prev["cw"] = max(prev["cw"], cw)
                 prev["out"] = max(prev["out"], out)
-                prev["t"] = round(epoch, 3)
+                if epoch is not None:
+                    prev["t"] = round(epoch, 3)
+                    prev.pop("timeEstimated", None)
 
     steps = [by_msg_id[k] for k in order]
-    return {"id": f"claude:{conv_id}", "app": "claude", "title": first_prompt or f"Claude {conv_id[:8]}", "size": fsize, "mtime": round(mtime, 3), "steps": steps}
+    return {"id": f"claude:{conv_id}", "parserVersion": CLAUDE_PARSER_VERSION, "app": "claude", "title": first_prompt or f"Claude {conv_id[:8]}", "size": fsize, "mtime": round(mtime, 3), "steps": steps}
 
 
 # MARK: - Source 3: Codex rollout parser and SQLite fallback
@@ -606,8 +619,22 @@ def codex_attribution_key(entry, step):
     provider = safe_provider(step.get("codexProvider", entry.get("codexProvider")))
     if provider and provider != "openai":
         return f"api:{provider}"
-    account = codex_account_id(entry.get("codexAccountId"))
+    account = codex_account_id(step.get("codexAccountId", entry.get("codexAccountId")))
     return f"acct:{account}" if account else "unknown"
+
+
+def public_account_key(key):
+    """Stable, opaque UI keys so account filtering never exposes the full ID."""
+    if key.startswith("acct:"):
+        return "acct:" + hashlib.sha256(key.encode()).hexdigest()[:16]
+    return key
+
+
+def account_suffix(identifier):
+    # Short IDs would be exposed in full, or nearly in full, by a plain slice.
+    if len(identifier) < 16:
+        return public_account_key("acct:" + identifier)[-8:]
+    return identifier[-8:]
 
 
 def codex_attribution_label(key):
@@ -617,7 +644,7 @@ def codex_attribution_label(key):
     if kind == "api":
         return {"key": key, "label": identifier.upper(), "kind": "api", "apiProvider": identifier}
     if kind == "acct":
-        suffix = identifier[-8:]
+        suffix = account_suffix(identifier)
         return {"key": key, "label": f"账号 …{suffix}", "labelEn": f"Account …{suffix}", "kind": "account"}
     return {"key": key, "label": "未归属", "labelEn": "Unattributed", "kind": "unknown"}
 
@@ -645,10 +672,12 @@ def load_codex_switcher_metadata():
 
         usage_by_pid, plan_by_pid = {}, {}
         uc = _rj("usage-cache.json")
-        if isinstance(uc, dict):
-            for item in uc.get("entries") or []:
+        if isinstance(uc, dict) and isinstance(uc.get("entries"), list):
+            for item in uc["entries"]:
+                if not isinstance(item, dict):
+                    continue
                 pid, u = item.get("profileID"), item.get("usage")
-                if pid and isinstance(u, dict):
+                if isinstance(pid, str) and pid and isinstance(u, dict):
                     usage_by_pid[pid] = {
                         "fiveHourRemaining": u.get("fiveHourRemainingPercent"),
                         "fiveHourResetsAt": u.get("fiveHourResetsAt"),
@@ -658,22 +687,26 @@ def load_codex_switcher_metadata():
         sc = _rj("subscription-cache.json")
         if isinstance(sc, list):
             for item in sc:
+                if not isinstance(item, dict):
+                    continue
                 pid, val = item.get("profileID"), item.get("value")
-                if pid and isinstance(val, dict):
+                if isinstance(pid, str) and pid and isinstance(val, dict):
                     plan_by_pid[pid] = str(val.get("planType") or "plus")
         acc = _rj("accounts.json")
-        if isinstance(acc, dict):
+        if isinstance(acc, dict) and isinstance(acc.get("accounts"), list):
             active_pid = acc.get("activeAccountID")
-            for row in acc.get("accounts") or []:
+            for row in acc["accounts"]:
                 if not isinstance(row, dict):
                     continue
-                pid = row.get("id") or ""
-                aid = str(row.get("accountID") or "").strip().lower()
+                pid = row.get("id") if isinstance(row.get("id"), str) else ""
+                aid = codex_account_id(row.get("accountID"))
                 api_p = safe_provider(row.get("apiProvider") or "")
                 disp = str(row.get("displayName") or "").strip()
                 masked = mask_email(row.get("email") or "")
                 if "@" in disp:
-                    disp = mask_email(disp)
+                    disp = mask_email(disp) if re.fullmatch(r"[^@\s]+@[^@\s]+", disp) else ""
+                if (aid and aid in disp.lower()) or "://" in disp or codex_account_id(disp):
+                    disp = ""
                 if api_p:
                     key = f"api:{api_p}"
                     meta_by_key[key] = {
@@ -685,7 +718,7 @@ def load_codex_switcher_metadata():
                     }
                 elif aid:
                     key = f"acct:{aid}"
-                    suffix = aid[-8:]
+                    suffix = account_suffix(aid)
                     lbl = disp or masked or f"账号 …{suffix}"
                     lbl_en = disp or masked or f"Account …{suffix}"
                     meta_by_key[key] = {
@@ -701,81 +734,189 @@ def load_codex_switcher_metadata():
 
 
 def parse_codex_rollout(path, model, mtime):
-    open_rollout = open_zstd_text if path.endswith(".zst") else lambda p: open(p, "rt", encoding="utf-8", errors="replace")
-
-    steps = []
-    account_id = ""
-    provider = ""
-    previous_total = -1
-    with open_rollout(path) as rollout:
-        for line in rollout:
-            if (
-                "token_count" not in line
-                and "turn_context" not in line
-                and "session_meta" not in line
-                and "thread_settings_applied" not in line
-            ):
-                continue
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            payload = event.get("payload") or {}
-            if not isinstance(payload, dict):
-                continue
-            etype = event.get("type")
-            if etype == "session_meta":
-                account_id = account_id or codex_account_id(payload.get("creator_account_id"))
-                provider = safe_provider(payload.get("model_provider")) or provider
-                continue
-            if etype == "event_msg" and payload.get("type") == "thread_settings_applied":
-                ts = payload.get("thread_settings")
-                if isinstance(ts, dict):
-                    provider = safe_provider(ts.get("model_provider_id")) or provider
-                continue
-            if etype == "turn_context" and payload.get("model"):
-                model = payload["model"]
-                continue
-            if payload.get("type") != "token_count":
-                continue
-            info = payload.get("info") or {}
-            if not isinstance(info, dict):
-                continue
-            totals = info.get("total_token_usage")
-            usage = info.get("last_token_usage")
-            if not isinstance(totals, dict) or not isinstance(usage, dict):
-                continue
-            try:
-                total = int(totals.get("total_tokens") or 0)
-                if total <= 0 or total == previous_total:
-                    continue
-                all_input = int(usage.get("input_tokens") or 0)
-                cache_read = int(usage.get("cached_input_tokens") or 0)
-                cache_write = int(usage.get("cache_write_input_tokens") or 0)
-                output = int(usage.get("output_tokens") or 0)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            previous_total = total
-            epoch = mtime
-            if event.get("timestamp"):
-                try:
-                    date = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
-                    epoch = date.replace(microsecond=(date.microsecond // 1000) * 1000).timestamp()
-                except (AttributeError, ValueError, OSError, OverflowError):
-                    pass
-            steps.append({
-                "k": str(len(steps)),
-                "t": round(epoch, 3),
-                "m": model,
-                "in": max(0, all_input - cache_read - cache_write),
-                "cr": cache_read,
-                "cw": cache_write,
-                "out": output,
-                **({"codexProvider": provider} if provider else {}),
-            })
+    """Read an entire rollout without using an existing ledger entry."""
+    steps, account_id, _ = read_codex_rollout(path, model, mtime, os.path.getsize(path), {})
     return steps, account_id
+
+
+def _codex_anchor(stream, size):
+    # Sample the old prefix, not the newly appended data. Never persist raw lines.
+    digest = hashlib.blake2s(digest_size=16)
+    width = 4096
+    for start in sorted({0, max(0, (size - width) // 2), max(0, size - width)}):
+        stream.seek(start)
+        digest.update(stream.read(min(width, size - start)))
+    return digest.hexdigest()
+
+
+def _codex_complete_lines(stream, remaining):
+    """Stay inside the stat snapshot, leaving a partial last line for replay."""
+    while remaining:
+        line = stream.readline(remaining)
+        if not line:
+            raise EOFError("Codex rollout truncated while reading")
+        if not line.endswith(b"\n"):
+            stream.seek(-len(line), os.SEEK_CUR)
+            return
+        remaining -= len(line)
+        yield line
+
+
+def _codex_can_resume(stream, path, identity, size, previous):
+    cursor = previous.get("codexCursor")
+    old_size = previous.get("size")
+    steps = previous.get("steps")
+    if not (isinstance(cursor, dict) and cursor.get("version") == 2
+            and previous.get("sourcePath") == path and cursor.get("file") == identity
+            and type(old_size) is int and 0 < old_size < size
+            and isinstance(steps, list)
+            and isinstance(cursor.get("model"), str) and isinstance(cursor.get("provider"), str)
+            and isinstance(cursor.get("inheritedUsage"), bool)
+            and isinstance(cursor.get("hasAccount"), bool)
+            and all(type(cursor.get(k)) is int for k in ("offset", "count", "total", "historyRemaining"))):
+        return False
+    offset = cursor["offset"]
+    if not (0 <= offset <= old_size and 0 <= cursor["count"] <= len(steps)
+            and len(steps) - cursor["count"] <= int(offset < old_size)
+            and cursor["historyRemaining"] >= 0):
+        return False
+    if offset:
+        stream.seek(offset - 1)
+        if stream.read(1) != b"\n":
+            return False
+    return _codex_anchor(stream, old_size) == cursor.get("anchor")
+
+
+def read_codex_rollout(path, model, mtime, size, previous):
+    """Return usage, rollout account and an optional JSON-safe append checkpoint."""
+    path = os.fspath(path)
+    state = {"model": model, "provider": "", "total": -1,
+             "historyRemaining": 0, "inheritedUsage": False}
+    steps = []
+    if path.endswith(".zst"):
+        with open_zstd_text(path) as rollout:
+            account = _parse_codex_events(rollout, mtime, steps, state, "")
+        # Compressed rollouts never resume by offset. Keep only the flag that
+        # prevents an inherited DB total from replacing an empty child run.
+        return steps, account, {"inheritedUsage": True} if state["inheritedUsage"] else None
+
+    with open(path, "rb") as stream:
+        stat = os.fstat(stream.fileno())
+        if stat.st_size < size:
+            raise EOFError("Codex rollout truncated before reading")
+        identity = [stat.st_dev, stat.st_ino]
+        offset, account = 0, ""
+        if _codex_can_resume(stream, path, identity, size, previous):
+            cursor = previous["codexCursor"]
+            offset = cursor["offset"]
+            steps = previous["steps"][:cursor["count"]]
+            if cursor.get("hasAccount"):
+                account = codex_account_id(previous.get("codexRolloutAccountId"))
+            state = {key: cursor[key] for key in state}
+
+        stream.seek(offset)
+        lines = _codex_complete_lines(stream, size - offset)
+        account = _parse_codex_events(lines, mtime, steps, state, account)
+        offset = stream.tell()
+        cursor = {"version": 2, "file": identity, "offset": offset, "count": len(steps),
+                  "hasAccount": bool(account), **state}
+        if offset < size:
+            # A complete JSON value without a newline still counts. Replay it on
+            # the next append, starting with the state before that final line.
+            tail = stream.read(size - offset)
+            if len(tail) != size - offset:
+                raise EOFError("Codex rollout truncated while reading")
+            account = _parse_codex_events((tail,), mtime, steps, state, account)
+            cursor["inheritedUsage"] = state["inheritedUsage"]
+        cursor["anchor"] = _codex_anchor(stream, size)
+        return steps, account, cursor
+
+
+_CODEX_MARKERS = ('"token_count"', '"turn_context"', '"session_meta"', '"thread_settings_applied"')
+_CODEX_BYTE_MARKERS = tuple(key.encode("ascii") for key in _CODEX_MARKERS)
+
+
+def _parse_codex_events(lines, mtime, steps, state, account_id):
+    for line in lines:
+        # A subagent may start with a copy of another run's events. The
+        # first owned ordinal is zero-based and counts even non-usage rows.
+        inherited = state["historyRemaining"] > 0
+        if inherited:
+            state["historyRemaining"] -= 1
+        markers = _CODEX_BYTE_MARKERS if isinstance(line, bytes) else _CODEX_MARKERS
+        if not any(marker in line for marker in markers):
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        payload = event.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+        etype = event.get("type")
+        if inherited and payload.get("type") != "token_count":
+            continue
+        if etype == "session_meta":
+            start = payload.get("subagent_history_start_ordinal")
+            if type(start) is int and start > 0 and not payload.get("history_base"):
+                state["historyRemaining"] = start - 1
+            account_id = account_id or codex_account_id(payload.get("creator_account_id"))
+            state["provider"] = safe_provider(payload.get("model_provider")) or state["provider"]
+            continue
+        if etype == "event_msg" and payload.get("type") == "thread_settings_applied":
+            ts = payload.get("thread_settings")
+            if isinstance(ts, dict):
+                state["provider"] = safe_provider(ts.get("model_provider_id")) or state["provider"]
+            continue
+        if etype == "turn_context":
+            if isinstance(payload.get("model"), str) and payload["model"]:
+                state["model"] = payload["model"]
+            continue
+        if etype != "event_msg" or payload.get("type") != "token_count":
+            continue
+        info = payload.get("info")
+        if not isinstance(info, dict):
+            continue
+        totals = info.get("total_token_usage")
+        usage = info.get("last_token_usage")
+        if not isinstance(totals, dict):
+            continue
+        try:
+            total = int(totals.get("total_tokens") or 0)
+            if total <= 0 or total == state["total"]:
+                continue
+            if inherited:
+                # A repeated snapshot can appear after the boundary as well.
+                state["inheritedUsage"] = True
+                state["total"] = total
+                continue
+            if not isinstance(usage, dict):
+                continue
+            all_input = int(usage.get("input_tokens") or 0)
+            cache_read = int(usage.get("cached_input_tokens") or 0)
+            cache_write = int(usage.get("cache_write_input_tokens") or 0)
+            output = int(usage.get("output_tokens") or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (min(all_input, cache_read, cache_write, output) < 0
+                or cache_read + cache_write > all_input or not (all_input or output)):
+            continue
+        state["total"] = total
+        epoch = _event_time(event.get("timestamp"))
+        steps.append({
+            "k": str(len(steps)),
+            "t": round(mtime if epoch is None else epoch, 3),
+            **({"timeEstimated": True} if epoch is None else {}),
+            "m": state["model"],
+            "in": all_input - cache_read - cache_write,
+            "cr": cache_read,
+            "cw": cache_write,
+            "out": output,
+            **({"codexProvider": state["provider"]} if state["provider"] else {}),
+        })
+    return account_id
 
 
 def codex_account_id(value):
@@ -829,10 +970,80 @@ def codex_thread_metadata(home):
     return metadata
 
 
+CODEX_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+CODEX_ROLLOUT_SUFFIX = re.compile(rf"(?:(?P<thread>{CODEX_UUID})_)?(?P<part>{CODEX_UUID})$", re.I)
+
+
+def codex_rollout_ids(filename):
+    """A resumed thread can span <thread>.jsonl and <thread>_<part>.jsonl."""
+    stem = filename.removesuffix(".zst").removesuffix(".jsonl")
+    match = CODEX_ROLLOUT_SUFFIX.search(stem)
+    if not match:
+        return stem, stem
+    part = match["part"].lower()
+    return (match["thread"] or part).lower(), part
+
+
+def migrate_codex_part(convs, thread, part):
+    # Old builds kept the last five hyphen-delimited fields, including the
+    # thread's final 12 characters. Only migrate a confirmed filename pair.
+    lid = f"codex:{part}"
+    legacy = f"codex:{thread[-12:]}_{part}"
+    changed = False
+    if legacy in convs:
+        old = convs.pop(legacy)
+        if len(old.get("steps", [])) > len(convs.get(lid, {}).get("steps", [])) or lid not in convs:
+            convs[lid] = dict(old, id=lid)
+        changed = True
+    if lid in convs and convs[lid].get("codexThreadId") != thread:
+        convs[lid]["codexThreadId"] = thread
+        changed = True
+    return changed
+
+
+def codex_thread_view(convs, live_ids):
+    """Group segments only for reporting. Keep independent disk cursors and attribution."""
+    groups = {}
+    for lid, record in convs.items():
+        if record.get("codexThreadId") and lid != "codex:" + record["codexThreadId"]:
+            groups.setdefault("codex:" + record["codexThreadId"], []).append(lid)
+    if not groups:
+        return convs, live_ids
+    result, live = dict(convs), set(live_ids)
+    for base, parts in groups.items():
+        if base in convs:
+            parts.append(base)
+        records = [result.pop(lid) for lid in parts]
+        if any(lid in live_ids for lid in parts):
+            live.add(base)
+        live.difference_update(lid for lid in parts if lid != base)
+        # A DB total may cover several parts. Never add it to logged usage.
+        detailed = [r for r in records if r["steps"] and r["steps"][0]["k"] != "sqlite"]
+        if not detailed:
+            if base in convs and not any((r.get("codexCursor") or {}).get("inheritedUsage") for r in records):
+                result[base] = convs[base]
+            continue
+        latest = max(detailed, key=lambda r: r["mtime"])
+        steps = []
+        for record in detailed:
+            for step in record["steps"]:
+                steps.append(dict(step, codexAccountId=step.get("codexAccountId", record.get("codexAccountId", "")),
+                                  codexProvider=step.get("codexProvider", record.get("codexProvider", ""))))
+        result[base] = dict(latest, id=base, steps=steps)
+    return result, live
+
+
+@zstd_session()
 def sync_codex_entries(ledger_convs, live_ids):
     changed = False
     rollouts = {}
     all_metadata = {}
+    # Also repair v1.5 ledgers whose source files have since been archived/deleted.
+    for lid, prev in list(ledger_convs.items()):
+        if prev.get("app") == "codex" and prev.get("sourcePath") and not prev.get("codexThreadId"):
+            thread, part = codex_rollout_ids(os.path.basename(prev["sourcePath"]))
+            if thread != part and lid == "codex:" + part:
+                changed |= migrate_codex_part(ledger_convs, thread, part)
     for home in codex_homes():
         metadata = codex_thread_metadata(home)
         for tid, meta in metadata.items():
@@ -848,17 +1059,17 @@ def sync_codex_entries(ledger_convs, live_ids):
                         stat = os.stat(path)
                     except OSError:
                         continue
-                    stem = filename.removesuffix(".zst").removesuffix(".jsonl")
-                    match = re.search(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", stem, re.IGNORECASE)
-                    tid = match.group().lower() if match else stem
+                    tid, part = codex_rollout_ids(filename)
+                    if tid != part:
+                        changed |= migrate_codex_part(ledger_convs, tid, part)
                     rank = (stat.st_mtime_ns, sub == "sessions", filename.endswith(".jsonl"), stat.st_size)
-                    rollouts.setdefault(tid, []).append((rank, path, metadata.get(tid)))
+                    rollouts.setdefault(part, []).append((rank, path, tid, metadata.get(tid)))
 
-    for tid, copies in rollouts.items():
-        lid = f"codex:{tid}"
+    for part, copies in rollouts.items():
+        lid = f"codex:{part}"
         live_ids.add(lid)
         prev = ledger_convs.get(lid) or {}
-        for rank, path, local_meta in sorted(copies, key=lambda copy: copy[:2], reverse=True):
+        for rank, path, tid, local_meta in sorted(copies, key=lambda copy: copy[:2], reverse=True):
             fp_mtime = rank[0]
             mtime, size = fp_mtime / 1_000_000_000, rank[-1]
             tmeta = local_meta or all_metadata.get(tid) or {}
@@ -871,14 +1082,22 @@ def sync_codex_entries(ledger_convs, live_ids):
             if unchanged:
                 steps = prev["steps"]
                 rollout_account = prev.get("codexRolloutAccountId", "")
+                cursor = prev.get("codexCursor")
                 has_step_providers = prev.get("codexHasStepProviders", False)
             else:
                 try:
-                    steps, rollout_account = parse_codex_rollout(path, tmeta.get("model", "openai/gpt-6.1-sol"), mtime)
+                    steps, rollout_account, cursor = read_codex_rollout(
+                        path, tmeta.get("model", "openai/gpt-6.1-sol"), mtime, size, prev
+                    )
+                    if path.endswith(".zst"):
+                        after = os.stat(path)
+                        if after.st_size != size or after.st_mtime_ns != fp_mtime:
+                            continue  # The archive changed while being decoded.
                 except (OSError, EOFError, ValueError, RuntimeError):
                     continue
                 has_step_providers = any("codexProvider" in step for step in steps)
-            if not steps and prev.get("steps"):
+            inherited = (cursor or {}).get("inheritedUsage", False)
+            if not steps and prev.get("steps") and not inherited:
                 # Preserve previously read totals while the session file is being written.
                 continue
             record = {
@@ -889,22 +1108,33 @@ def sync_codex_entries(ledger_convs, live_ids):
                 "mtime": mtime,
                 "sourcePath": path,
                 "sourceMTimeNs": fp_mtime,
-                "codexAccountId": rollout_account or tmeta.get("account_id") or "",
-                "codexProvider": "" if has_step_providers else (tmeta.get("provider") or ""),
+                "codexAccountId": rollout_account or tmeta.get("account_id") or (
+                    prev.get("codexAccountId", "") if unchanged and not tmeta else ""),
+                "codexProvider": "" if has_step_providers else (tmeta.get("provider") or (
+                    prev.get("codexProvider", "") if unchanged and not tmeta else "")),
                 "codexRolloutAccountId": rollout_account,
                 "codexHasStepProviders": has_step_providers,
                 "codexMetaVersion": CODEX_ACCOUNT_META_VERSION,
+                **({"codexThreadId": tid} if tid != part else {}),
+                **({"codexCursor": cursor} if cursor else {}),
                 "steps": steps,
             }
             if record != prev:
                 ledger_convs[lid] = record
                 changed = True
-            if steps:
+            if steps or inherited:
                 break
 
+    # An inherited-only child has no usage of its own. Its DB total can
+    # include the copied history, even after the rollout has been removed.
+    detailed_threads = {
+        r.get("codexThreadId") or lid.removeprefix("codex:")
+        for lid, r in ledger_convs.items() if r.get("app") == "codex"
+        and ((r.get("codexThreadId") and r.get("steps")) or (r.get("codexCursor") or {}).get("inheritedUsage"))
+    }
     # When the transcript is missing, the thread DB may still retain a total.
     for tid, tmeta in all_metadata.items():
-        if tmeta["tokens"] <= 0:
+        if tmeta["tokens"] <= 0 or tid in detailed_threads:
             continue
         lid = f"codex:{tid}"
         live_ids.add(lid)
@@ -1028,8 +1258,14 @@ def sync_dsh_entries(ledger_convs, live_ids):
 
         t_ctx = (rows.get("timeContext") or {}).get("val") or {}
         s_meta = (rows.get("sessionListMetadata") or {}).get("val") or {}
-        ts_ms = t_ctx.get("lastMessageTime") or s_meta.get("lastPromptAt") or ident.get("createdAt")
-        ep = round(float(ts_ms) / 1000.0, 3) if ts_ms else mtime
+        ts_ms = t_ctx.get("lastMessageTime") or s_meta.get("lastPromptAt")
+        try:
+            ep = round(float(ts_ms or ident.get("createdAt") or 0) / 1000.0, 3)
+            if not math.isfinite(ep) or ep <= 0:
+                ep, ts_ms = mtime, None
+        except (ValueError, TypeError, OverflowError):
+            ep, ts_ms = mtime, None
+        timing = {"t": ep} if ts_ms else {"t": ep, "timeEstimated": True}
 
         # Track incremental deltas across refreshes so multi-day sessions credit new tokens to today!
         if prev and prev.get("steps"):
@@ -1049,7 +1285,7 @@ def sync_dsh_entries(ledger_convs, live_ids):
             if d_in > 0 or d_cr > 0 or d_cw > 0 or d_out > 0:
                 steps.append({
                     "k": f"d{len(steps)}",
-                    "t": ep,
+                    **timing,
                     "m": model,
                     "modelProvider": model_provider,
                     "in": max(0, d_in),
@@ -1059,7 +1295,10 @@ def sync_dsh_entries(ledger_convs, live_ids):
                     "sc": 1,
                 })
         else:
-            steps = [{"k": "init", "t": ep, "m": model, "modelProvider": model_provider, "in": inp, "cr": cr, "cw": cw, "out": out, "sc": step_cnt}]
+            # A newly discovered multi-step total has no individual event times.
+            if step_cnt > 1:
+                timing["timeEstimated"] = True
+            steps = [{"k": "init", **timing, "m": model, "modelProvider": model_provider, "in": inp, "cr": cr, "cw": cw, "out": out, "sc": step_cnt}]
 
         ledger_convs[lid] = {
             "id": lid,
@@ -1147,10 +1386,14 @@ def sync_ledger():
         live_ids.add(lid)
         fsize, mtime = st.st_size, round(st.st_mtime, 3)
         prev = ledger_convs.get(lid)
-        if prev and prev.get("size") == fsize and abs(prev.get("mtime", 0) - mtime) < 0.01:
+        if (prev and prev.get("parserVersion") == CLAUDE_PARSER_VERSION
+                and prev.get("size") == fsize and abs(prev.get("mtime", 0) - mtime) < 0.01):
             continue
         try:
-            ledger_convs[lid] = parse_claude_file(fp, conv_id, fsize, mtime)
+            parsed = parse_claude_file(fp, conv_id, fsize, mtime)
+            if prev and prev.get("steps") and not parsed["steps"]:
+                continue
+            ledger_convs[lid] = parsed
         except (OSError, TypeError, ValueError, OverflowError):
             continue
         changed = True
@@ -1181,7 +1424,7 @@ def sync_ledger():
                     cw = int(mu.get("cacheCreationInputTokens") or 0)
                     out = int(mu.get("outputTokens") or 0)
                     if inp or cr or cw or out:
-                        steps.append({"k": clean_m, "t": ep, "m": clean_m, "in": inp, "cr": cr, "cw": cw, "out": out})
+                        steps.append({"k": clean_m, "t": ep, "timeEstimated": True, "m": clean_m, "in": inp, "cr": cr, "cw": cw, "out": out})
                 if steps:
                     ledger_convs[lid] = {
                         "id": lid,
@@ -1222,7 +1465,7 @@ def sync_ledger():
             if temp_path and os.path.exists(temp_path):
                 os.unlink(temp_path)
 
-    return ledger_convs, live_ids
+    return codex_thread_view(ledger_convs, live_ids)
 
 
 # Imported billing events live separately from the local session ledger.
@@ -1465,7 +1708,9 @@ def finalize_builder(b):
         "steps": b["steps"],
         "conversationCount": len(b["convs"]),
         "inputTokens": b["inputTokens"],
-        "cacheReadTokens": b["cacheReadTokens"] + b["cacheWriteTokens"],
+        "cacheReadTokens": b["cacheReadTokens"],
+        "cacheWriteTokens": b["cacheWriteTokens"],
+        "estimatedTokens": b.get("estimatedTokens", 0),
         "outputTokens": b["outputTokens"],
         "totalTokens": tot_tok,
         "actualUSD": round(b["actualUSD"], 4),
@@ -1494,6 +1739,15 @@ def split_codex_profile_tokens(total, weights):
     return dict(zip(CODEX_PROFILE_METERS, buckets))
 
 
+def usage_epoch(step, now_epoch):
+    """Ignore malformed and future timestamps consistently across all reports."""
+    try:
+        epoch = float(step.get("t"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return epoch if 0 <= epoch <= now_epoch else None
+
+
 def apply_codex_profile_days(ledger_convs, now_local):
     """Fill only the part of each official day missing from the local Codex logs."""
     try:
@@ -1509,12 +1763,16 @@ def apply_codex_profile_days(ledger_convs, now_local):
         return {}
 
     tz = now_local.tzinfo
+    now_epoch = now_local.timestamp()
     local_by_day = {}
     for key, conversation in ledger_convs.items():
         if conversation.get("app", key.split(":", 1)[0]) != "codex":
             continue
         for step in conversation.get("steps") or ():
-            day = datetime.fromtimestamp(float(step.get("t") or 0), tz=tz).date().isoformat()
+            epoch = usage_epoch(step, now_epoch)
+            if epoch is None:
+                continue
+            day = datetime.fromtimestamp(epoch, tz=tz).date().isoformat()
             if day in days:
                 local_by_day[day] = local_by_day.get(day, 0) + sum(
                     int(step.get(meter) or 0) for meter in CODEX_PROFILE_METERS
@@ -1586,33 +1844,50 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         "all": 0.0,
     }
 
+    privacy = bool(os.environ.get("AI_USAGE_HUB_PRIVACY") == "1" or local_cfg.get("privacyMode"))
     detected_sources = discover_sources()
     switcher_meta = load_codex_switcher_metadata()
     codex_accounts = dict(switcher_meta)
     codex_step_keys = {}
+    visible_steps = {}
+    min_ep = now_epoch
     for lid, entry in ledger_convs.items():
+        steps = []
+        for step in entry.get("steps") or ():
+            ep = usage_epoch(step, now_epoch)
+            if ep is None:
+                continue
+            steps.append((ep, step))
+            if 946684800 < ep < min_ep:
+                min_ep = ep
+        if not steps:
+            continue
+        visible_steps[lid] = steps
         if (entry.get("app") or lid.split(":", 1)[0]) != "codex":
             continue
-        keys = [codex_attribution_key(entry, step) for step in entry.get("steps") or []]
+        keys = [codex_attribution_key(entry, step) for _, step in steps]
         codex_step_keys[lid] = keys
         for key in dict.fromkeys(keys):
             if key not in codex_accounts:
                 codex_accounts[key] = codex_attribution_label(key)
+
+    public_keys = {key: public_account_key(key) for key in codex_accounts}
+    for index, (key, meta) in enumerate(codex_accounts.items(), 1):
+        if privacy:
+            meta = {**meta, **codex_attribution_label(key)}
+            if meta["kind"] == "account":
+                meta.update(label=f"账号 {index}", labelEn=f"Account {index}")
+        codex_accounts[key] = dict(meta, key=public_keys[key])
 
     scopes = ["all", *APP_LABELS]
     codex_sub_scopes = [f"codex::{ak}" for ak in codex_accounts]
     all_scopes = scopes + codex_sub_scopes
     builders = {sc: {rk: empty_period_builder() for rk in range_defs} for sc in all_scopes}
     recent_events = {sc: [] for sc in all_scopes}
-    seven_days_ago_ep = (today_midnight - timedelta(days=7)).timestamp()
+    activity = {sc: {"tokens5m": 0, "steps5m": 0, "lastAt": None} for sc in all_scopes}
+    seven_days_ago_ep = range_defs["7d"]
 
     # Determine earliest date in ledger (cap up to 120 days back, minimum month start)
-    min_ep = now_epoch
-    for entry in ledger_convs.values():
-        for s in entry.get("steps") or []:
-            ep = float(s.get("t") or 0)
-            if ep > 946684800 and ep < min_ep:
-                min_ep = ep
     earliest_dt = datetime.fromtimestamp(min_ep, tz=local_tz).replace(hour=0, minute=0, second=0, microsecond=0)
     month_start_dt = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     start_series_dt = min(earliest_dt, month_start_dt, today_midnight - timedelta(days=6))
@@ -1644,15 +1919,16 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
     counts_by_app = {k: 0 for k in APP_LABELS}
     archived_count = 0
 
-    for lid, entry in ledger_convs.items():
-        steps = entry.get("steps") or []
-        if not steps:
-            continue
+    for lid, steps in visible_steps.items():
+        entry = ledger_convs[lid]
         app = entry.get("app") or lid.split(":", 1)[0]
         if app not in APP_LABELS:
             continue
         is_xai = app == "xai"
+        estimated = app == "codex" and steps[0][1].get("k") == "sqlite"
         profile = entry.get("codexProfile")
+        # Legacy Claude project snapshots expose only the session start.
+        snapshot = app == "claude" and entry.get("size") == 1
         account_keys = codex_step_keys.get(lid)
         if not profile:
             counts_by_app[app] += len(steps) if is_xai else 1
@@ -1664,17 +1940,16 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         c_act = c_unc = 0.0
         c_unpriced = 0
         c_models = []
-        max_epoch = float(entry.get("mtime") or 0)
+        max_epoch = 0.0
 
-        for index, s in enumerate(steps):
+        for index, (ep, s) in enumerate(steps):
             entry_targets = ("all", app)
             if account_keys:
                 entry_targets += (f"codex::{account_keys[index]}",)
-            ep = float(s.get("t") or 0)
             if ep > max_epoch:
                 max_epoch = ep
             dt_loc = datetime.fromtimestamp(ep, tz=local_tz)
-            day_str = dt_loc.strftime("%Y-%m-%d")
+            day_str = dt_loc.date().isoformat()
             raw_model = s.get("m", "")
             inp = int(s.get("in") or 0)
             cr = int(s.get("cr") or 0)
@@ -1720,16 +1995,18 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                                    s["xaiProduct"], disp, inp, cr, cw, out,
                                    None if is_unpriced and not act else round(act, 8), rate_model, media))
 
-            c_in += inp
-            c_cr += cr
-            c_cw += cw
-            c_out += out
-            c_steps += sc_cnt
-            c_unpriced += sc_cnt if is_unpriced else 0
-            c_act += act
-            c_unc += unc
-            if disp not in c_models:
-                c_models.append(disp)
+            token_count = inp + cr + cw + out
+            if include_conversations:
+                c_in += inp
+                c_cr += cr
+                c_cw += cw
+                c_out += out
+                c_steps += sc_cnt
+                c_unpriced += sc_cnt if is_unpriced else 0
+                c_act += act
+                c_unc += unc
+                if disp not in c_models:
+                    c_models.append(disp)
 
             if is_xai and not media:
                 model_slug = raw_model.lower()
@@ -1741,8 +2018,19 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                         disp = "Grok 4.7"
                         rate_model = None
 
+            # A daily top-up, DB summary or file modification time cannot
+            # establish when an individual request took place.
+            timed_event = not (profile or estimated or snapshot or s.get("timeEstimated")
+                               or (app == "dsh" and s.get("k") == "init" and sc_cnt > 1))
             for target_sc in entry_targets:
-                if not profile and ep >= seven_days_ago_ep:
+                if timed_event and token_count > 0 and ep > 0:
+                    recent = activity[target_sc]
+                    if ep > (recent["lastAt"] or 0):
+                        recent["lastAt"] = ep
+                    if ep > now_epoch - 300:
+                        recent["tokens5m"] += token_count
+                        recent["steps5m"] += sc_cnt
+                if timed_event and ep >= seven_days_ago_ep:
                     recent_events[target_sc].append((ep, inp, cr + cw, out, act, unc))
                 if day_str in daily_by_scope[target_sc]:
                     db = daily_by_scope[target_sc][day_str]
@@ -1757,6 +2045,8 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                     if ep >= threshold and not (profile and rk == "24h"):
                         b = builders[target_sc][rk]
                         b["steps"] += sc_cnt
+                        if estimated:
+                            b["estimatedTokens"] = b.get("estimatedTokens", 0) + token_count
                         b["inputTokens"] += inp
                         b["cacheReadTokens"] += cr
                         b["cacheWriteTokens"] += cw
@@ -1817,6 +2107,8 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                         if is_unpriced:
                             arec["unpricedSteps"] += sc_cnt
 
+        if not include_conversations:
+            continue
         distinct_accounts = set(account_keys or [])
         single_account = codex_accounts[next(iter(distinct_accounts))] if len(distinct_accounts) == 1 else None
         conv_rows.append(
@@ -1824,13 +2116,15 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                 "id": lid,
                 "app": app,
                 "appLabel": APP_LABELS[app],
-                "title": entry.get("title", lid[:10]),
+                "title": "" if privacy and not profile else entry.get("title", lid[:10]),
                 "lastTime": profile["day"] if profile else datetime.fromtimestamp(max_epoch, tz=local_tz).strftime("%Y-%m-%d %H:%M"),
                 "lastEpoch": max_epoch,
                 "models": " + ".join(c_models[:3]),
                 "steps": c_steps,
                 "inputTokens": c_in,
-                "cacheReadTokens": c_cr + c_cw,
+                "cacheReadTokens": c_cr,
+                "cacheWriteTokens": c_cw,
+                "estimated": estimated,
                 "outputTokens": c_out,
                 "actualUSD": round(c_act, 4),
                 "uncachedUSD": round(c_unc, 4),
@@ -1842,6 +2136,10 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         )
 
     conv_rows.sort(key=lambda r: r["lastEpoch"], reverse=True)
+    if privacy:
+        for index, row in enumerate(conv_rows, 1):
+            if not row.get("codexProfile"):
+                row["title"] = f"{row['appLabel']} Session #{index}"
 
     def build_subday_series(ev_list, start_ep, step_sec, count, mode):
         buckets = [
@@ -1850,8 +2148,12 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         ]
         end_ep = start_ep + count * step_sec
         for ep, inp, cc, out, act, unc in ev_list:
-            if start_ep <= ep < end_ep:
-                idx = int((ep - start_ep) // step_sec)
+            if start_ep <= ep <= end_ep:
+                # The rolling activity indicator uses (now - 5 min, now].
+                if mode == "rolling":
+                    idx = math.ceil((ep - start_ep) / step_sec) - 1
+                else:
+                    idx = min(count - 1, int((ep - start_ep) // step_sec))
                 if 0 <= idx < count:
                     b = buckets[idx]
                     b["uncached"] += inp
@@ -1866,7 +2168,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
             cum += b["totalTokens"]
             t0 = datetime.fromtimestamp(start_ep + i * step_sec, tz=local_tz)
             t1 = datetime.fromtimestamp(start_ep + (i + 1) * step_sec, tz=local_tz)
-            if mode == "today":
+            if mode in ("today", "rolling"):
                 lbl = t0.strftime("%H:%M")
                 dt_txt = f"{t0.strftime('%H:%M')}–{t1.strftime('%H:%M')}"
             elif mode == "24h":
@@ -1899,7 +2201,6 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         return res
 
     # Align sub-day grid endpoints cleanly to clock boundaries
-    slot_5m_end = (int(now_epoch // 300) + 1) * 300
     slot_15m_end = (int(now_epoch // 900) + 1) * 900
     slot_1h_end = (int(now_epoch // 3600) + 1) * 3600
     today_start_ep = today_midnight.timestamp()
@@ -1934,15 +2235,16 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         evs = recent_events[sc]
         month_slice = [x for x in series if x["date"].startswith(month_prefix)]
         built_scope = {
+            "activity": activity[sc],
             "ranges": {rk: finalize_builder(builders[sc][rk]) for rk in range_defs},
             "dailySeries": series,
             "chart7d": rewindow_daily(series[-7:]),
             "charts": {
-                "today_5m": build_subday_series(evs, slot_5m_end - 36 * 300, 300, 36, "today"),
+                "today_5m": build_subday_series(evs, now_epoch - 36 * 300, 300, 36, "rolling"),
                 "today_15m": build_subday_series(evs, today_start_ep, 900, today_15m_cnt, "today"),
                 "today_1h": build_subday_series(evs, today_start_ep, 3600, today_1h_cnt, "today"),
-                "h24_15m": build_subday_series(evs, slot_15m_end - 96 * 900, 900, 96, "24h"),
-                "h24_1h": build_subday_series(evs, slot_1h_end - 24 * 3600, 3600, 24, "24h"),
+                "h24_15m": build_subday_series(evs, range_defs["24h"], 900, 96, "24h"),
+                "h24_1h": build_subday_series(evs, range_defs["24h"], 3600, 24, "24h"),
                 "d7_6h": build_subday_series(evs, (today_midnight - timedelta(days=6)).timestamp(), 21600, 28, "7d"),
                 "d7_1d": rewindow_daily(series[-7:]),
                 "month_1d": rewindow_daily(month_slice),
@@ -1951,7 +2253,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
             },
         }
         if sc.startswith("codex::"):
-            codex_account_scopes[sc.split("::", 1)[1]] = built_scope
+            codex_account_scopes[public_keys[sc.split("::", 1)[1]]] = built_scope
         else:
             scopes_out[sc] = built_scope
 
@@ -1968,10 +2270,11 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
 
     for row in detected_sources:
         account = row.pop("accountId", "")
-        if account:
-            row["accountSuffix"] = account[-8:]
+        if account and not privacy:
+            row["accountSuffix"] = account_suffix(account)
 
     return {
+        "asOf": now_epoch,
         "updatedAt": now_local.strftime("%H:%M:%S"),
         "orSyncedAt": or_cache.get("syncedAt", ""),
         "orModelCount": or_cache.get("modelCount", 0),
@@ -1984,7 +2287,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         "archivedConversations": archived_count,
         "geminiTaskWorkspaces": task_count,
         "launchAtLogin": os.environ.get("AI_USAGE_HUB_LAUNCH_AT_LOGIN") == "1",
-        "privacyMode": bool(os.environ.get("AI_USAGE_HUB_PRIVACY") == "1" or local_cfg.get("privacyMode")),
+        "privacyMode": privacy,
         "scopes": scopes_out,
         "codexAccounts": list(codex_accounts.values()),
         "codexAccountScopes": codex_account_scopes,
@@ -2106,6 +2409,8 @@ def write_html_report(payload):
         raw_title = f"{r['appLabel']} Session #{idx}" if privacy_on and not r.get("codexProfile") else r["title"]
         safe_title = raw_title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         arch_tag = ' <span class="arch">防删归档 / Archived</span>' if r["archived"] else ""
+        if r.get("estimated"):
+            arch_tag += ' <span class="arch">数据库汇总 · 时间和细分为估算</span>'
         trs.append(
             f"""<tr>
               <td><span class="app-pill app-{r['app']}">{r['appLabel']}</span></td>
@@ -2114,6 +2419,7 @@ def write_html_report(payload):
               <td class="num">{'—' if r.get('codexProfile') else r['steps']}</td>
               <td class="num">{r['inputTokens']:,}</td>
               <td class="num">{r['cacheReadTokens']:,}</td>
+              <td class="num">{r.get('cacheWriteTokens', 0):,}</td>
               <td class="num">{r['outputTokens']:,}</td>
               <td class="num highlight">{api_amount(r['actualUSD'], r['steps'], r['unpricedSteps'])}</td>
               <td class="num muted">{api_amount(r['uncachedUSD'], r['steps'], r['unpricedSteps'])}</td>
@@ -2126,7 +2432,7 @@ def write_html_report(payload):
         entries = "".join(
             f"<tr><td>{row['lastTime']}</td><td class='num'>{escape(row['codexProfile'].get('displayed') or format(row['codexProfile']['official'], ','))}</td>"
             f"<td class='num'>{row['codexProfile']['local']:,}</td><td class='num'>"
-            f"{row['inputTokens'] + row['cacheReadTokens'] + row['outputTokens']:,}</td>"
+            f"{row['inputTokens'] + row['cacheReadTokens'] + row.get('cacheWriteTokens', 0) + row['outputTokens']:,}</td>"
             f"<td class='num'>${row['actualUSD']:.2f}</td></tr>"
             for row in profile_rows
         )
@@ -2188,7 +2494,8 @@ def write_html_report(payload):
         <th>模型</th>
         <th class="num">步数 / 行数</th>
         <th class="num">新增输入</th>
-        <th class="num">缓存命中/写入</th>
+        <th class="num">缓存读取</th>
+        <th class="num">缓存写入</th>
         <th class="num">输出/思考</th>
         <th class="num">等效 API 价值</th>
         <th class="num">无缓存标价</th>
@@ -2198,8 +2505,7 @@ def write_html_report(payload):
   </table>
 </body>
 </html>"""
-    with open(REPORT_HTML_PATH, "w", encoding="utf-8") as f:
-        f.write(html)
+    atomic_write_text(REPORT_HTML_PATH, html)
     return REPORT_HTML_PATH
 
 
@@ -2228,6 +2534,7 @@ if __name__ == "__main__":
         for sc, name in [("all", "全平台总计"), *APP_LABELS.items()]:
             r_all = payload["scopes"][sc]["ranges"]["all"]
             r_mon = payload["scopes"][sc]["ranges"]["month"]
-            print(f"[{name:16s}] 本月=${r_mon['actualUSD']:6.2f} | 累计=${r_all['actualUSD']:6.2f} (无缓存=${r_all['uncachedUSD']:7.2f}) | 总Token={r_all['totalTokens']:,}")
+            recent = payload["scopes"][sc]["activity"]["tokens5m"]
+            print(f"[{name:16s}] 本月=${r_mon['actualUSD']:6.2f} | 累计=${r_all['actualUSD']:6.2f} (无缓存=${r_all['uncachedUSD']:7.2f}) | 总Token={r_all['totalTokens']:,} | 近5分钟={recent:,}")
     else:
         print(json.dumps(payload, ensure_ascii=False))
