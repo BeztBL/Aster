@@ -30,6 +30,7 @@ class DailyPricesTest(unittest.TestCase):
         self.usage = {}
         mocks = patch.multiple(
             engine,
+            OFFLINE=False,  # Exercise the mock even if the host app runs offline.
             BASE_DIR=str(root),
             OR_CACHE_PATH=str(self.cache),
             PRICE_HISTORY_PATH=str(self.history),
@@ -114,6 +115,14 @@ class DailyPricesTest(unittest.TestCase):
         self.fetch.return_value = None
         self.use(26, "tomorrow")
         self.assertAlmostEqual(self.price(engine.compute_payload(), 26), 2.245)
+
+    def test_offline_mode_uses_cached_catalog_even_on_forced_refresh(self):
+        self.cache.write_text(json.dumps(self.catalog(4)))
+        self.use(25, "today")
+        with patch.object(engine, "OFFLINE", True):
+            payload = engine.compute_payload(force_or_sync=True)
+        self.fetch.assert_not_called()
+        self.assertAlmostEqual(self.price(payload, 25), 4.49)
 
     def test_previous_catalog_initializes_offline_baseline(self):
         self.cache.write_text(json.dumps(self.catalog(4)))

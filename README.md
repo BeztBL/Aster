@@ -105,7 +105,7 @@ python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 ```
 
 - `AI_USAGE_HUB_DATA_DIR`: Custom storage directory for ledger and price SQLite DB.
-- `AI_USAGE_HUB_OFFLINE=1`: Strictly disable OpenRouter price fetches (offline fallback pricing only).
+- `AI_USAGE_HUB_OFFLINE=1` disables price downloads and uses saved prices or fallback rates.
 - `AI_USAGE_HUB_PRIVACY=1` hides account aliases and session titles in the dashboard data and HTML reports.
 
 ---

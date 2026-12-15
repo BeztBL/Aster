@@ -124,7 +124,8 @@ class CrossPlatformTests(unittest.TestCase):
                 try:
                     with self.assertRaises(HTTPError) as ctx:
                         desktop_app.OPENER.open(f"{base}/api/health", timeout=2)
-                    self.assertEqual(ctx.exception.code, 403)
+                    with ctx.exception as denied:
+                        self.assertEqual(denied.code, 403)
 
                     authed = Request(f"{base}/api/health", headers={"Authorization": f"Bearer {srv.token}"})
                     with desktop_app.OPENER.open(authed, timeout=2) as resp:
