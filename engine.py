@@ -22,7 +22,9 @@ if __name__ == "__main__" and sys.flags.isolated:
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from compat import atomic_write_text, default_data_dir, file_lock, mask_email, open_zstd_text, zstd_session
-from discovery import claude_homes, codex_homes, discover_sources, safe_provider
+from codex_attribution import (Attribution, WINDOWS, api_profile_key, codex_account_id,
+                               default_source, provider_id, public_account_key, reset_fields)
+from discovery import claude_homes, codex_homes, discover_sources
 from gemini_usage import sync_gemini_entries
 
 HOME = os.path.expanduser("~")
@@ -41,7 +43,7 @@ GEMINI_DIR = os.environ.get("GEMINI_HOME") or os.path.join(HOME, ".gemini")
 BRAIN_DIR = os.path.join(GEMINI_DIR, "antigravity", "brain")
 TASKS_DIR = os.path.join(GEMINI_DIR, "tasks")
 CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or ""
-CODEX_ACCOUNT_META_VERSION = 3
+CODEX_ACCOUNT_META_VERSION = 4
 DSH_PROJCACHE_DIR = os.environ.get("AI_USAGE_HUB_DSH_SESSIONS") or os.path.join(
     HOME, ".dsh", "storages", "session_projcache", "sessions"
 )
@@ -614,20 +616,8 @@ def parse_claude_file(fpath, conv_id, fsize, mtime):
 # MARK: - Source 3: Codex rollout parser and SQLite fallback
 
 def codex_attribution_key(entry, step):
-    if entry.get("codexProfile"):
-        return "profile"
-    provider = safe_provider(step.get("codexProvider", entry.get("codexProvider")))
-    if provider and provider != "openai":
-        return f"api:{provider}"
-    account = codex_account_id(step.get("codexAccountId", entry.get("codexAccountId")))
-    return f"acct:{account}" if account else "unknown"
-
-
-def public_account_key(key):
-    """Stable, opaque UI keys so account filtering never exposes the full ID."""
-    if key.startswith("acct:"):
-        return "acct:" + hashlib.sha256(key.encode()).hexdigest()[:16]
-    return key
+    """Standalone fallback when no profile metadata is available."""
+    return Attribution({}, 0, HOME).resolve(entry, step)[0]
 
 
 def account_suffix(identifier):
@@ -652,8 +642,8 @@ def codex_attribution_label(key):
 def _codex_switcher_dirs():
     candidates = [
         os.path.join(HOME, "Library", "Application Support", "Codex Account Switcher"),
-        os.path.join(os.environ.get("APPDATA") or "", "Codex Account Switcher"),
-        os.path.join(os.environ.get("LOCALAPPDATA") or "", "Codex Account Switcher"),
+        *(os.path.join(os.environ[name], "Codex Account Switcher")
+          for name in ("APPDATA", "LOCALAPPDATA") if os.environ.get(name)),
         os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "Codex Account Switcher"),
     ]
     return [p for p in candidates if p and os.path.isdir(p)]
@@ -700,18 +690,22 @@ def load_codex_switcher_metadata():
                     continue
                 pid = row.get("id") if isinstance(row.get("id"), str) else ""
                 aid = codex_account_id(row.get("accountID"))
-                api_p = safe_provider(row.get("apiProvider") or "")
+                api_p = provider_id(row.get("apiProvider"))
+                timing = {"_created": _event_time(row.get("createdAt")),
+                          "_used": _event_time(row.get("lastUsedAt"))}
                 disp = str(row.get("displayName") or "").strip()
                 masked = mask_email(row.get("email") or "")
                 if "@" in disp:
                     disp = mask_email(disp) if re.fullmatch(r"[^@\s]+@[^@\s]+", disp) else ""
-                if (aid and aid in disp.lower()) or "://" in disp or codex_account_id(disp):
+                if ((aid and aid in disp.lower()) or (pid and pid.lower() in disp.lower())
+                        or "://" in disp or codex_account_id(disp)):
                     disp = ""
-                if api_p:
-                    key = f"api:{api_p}"
+                if api_p and pid:
+                    key = api_profile_key(api_p, pid)
+                    api_label = str(row["apiProvider"]).strip() if api_p == "miaoapi" else api_p.upper()
                     meta_by_key[key] = {
-                        "key": key,
-                        "label": disp or api_p.upper(),
+                        **timing, "key": key,
+                        "label": disp or api_label,
                         "kind": "api",
                         "apiProvider": api_p,
                         "isActive": bool(pid and pid == active_pid),
@@ -721,8 +715,11 @@ def load_codex_switcher_metadata():
                     suffix = account_suffix(aid)
                     lbl = disp or masked or f"账号 …{suffix}"
                     lbl_en = disp or masked or f"Account …{suffix}"
+                    usage = usage_by_pid.get(pid) or {}
                     meta_by_key[key] = {
-                        "key": key,
+                        **timing, "key": key,
+                        "_resets": {minutes: _event_time(usage.get(field))
+                                    for minutes, (_, field) in WINDOWS.items()},
                         "label": lbl,
                         "labelEn": lbl_en,
                         "kind": "account",
@@ -766,11 +763,12 @@ def _codex_can_resume(stream, path, identity, size, previous):
     cursor = previous.get("codexCursor")
     old_size = previous.get("size")
     steps = previous.get("steps")
-    if not (isinstance(cursor, dict) and cursor.get("version") == 2
+    if not (isinstance(cursor, dict) and cursor.get("version") == 3
             and previous.get("sourcePath") == path and cursor.get("file") == identity
             and type(old_size) is int and 0 < old_size < size
             and isinstance(steps, list)
-            and isinstance(cursor.get("model"), str) and isinstance(cursor.get("provider"), str)
+            and all(isinstance(cursor.get(k), str) for k in
+                    ("model", "provider", "creator", "turnAccount", "settingsAccount"))
             and isinstance(cursor.get("inheritedUsage"), bool)
             and isinstance(cursor.get("hasAccount"), bool)
             and all(type(cursor.get(k)) is int for k in ("offset", "count", "total", "historyRemaining"))):
@@ -791,6 +789,7 @@ def read_codex_rollout(path, model, mtime, size, previous):
     """Return usage, rollout account and an optional JSON-safe append checkpoint."""
     path = os.fspath(path)
     state = {"model": model, "provider": "", "total": -1,
+             "creator": "", "turnAccount": "", "settingsAccount": "",
              "historyRemaining": 0, "inheritedUsage": False}
     steps = []
     if path.endswith(".zst"):
@@ -818,7 +817,7 @@ def read_codex_rollout(path, model, mtime, size, previous):
         lines = _codex_complete_lines(stream, size - offset)
         account = _parse_codex_events(lines, mtime, steps, state, account)
         offset = stream.tell()
-        cursor = {"version": 2, "file": identity, "offset": offset, "count": len(steps),
+        cursor = {"version": 3, "file": identity, "offset": offset, "count": len(steps),
                   "hasAccount": bool(account), **state}
         if offset < size:
             # A complete JSON value without a newline still counts. Replay it on
@@ -862,15 +861,27 @@ def _parse_codex_events(lines, mtime, steps, state, account_id):
             start = payload.get("subagent_history_start_ordinal")
             if type(start) is int and start > 0 and not payload.get("history_base"):
                 state["historyRemaining"] = start - 1
-            account_id = account_id or codex_account_id(payload.get("creator_account_id"))
-            state["provider"] = safe_provider(payload.get("model_provider")) or state["provider"]
+            # Session and thread settings may predate a switch in a resumed thread.
+            state["creator"] = (codex_account_id(payload.get("account_id")) or
+                                codex_account_id(payload.get("creator_account_id")))
+            account_id = account_id or state["creator"]
+            state["turnAccount"] = ""
+            state["settingsAccount"] = ""
+            state["provider"] = provider_id(payload.get("model_provider")) or state["provider"]
             continue
         if etype == "event_msg" and payload.get("type") == "thread_settings_applied":
             ts = payload.get("thread_settings")
             if isinstance(ts, dict):
-                state["provider"] = safe_provider(ts.get("model_provider_id")) or state["provider"]
+                state["provider"] = provider_id(ts.get("model_provider_id")) or state["provider"]
+                state["turnAccount"] = ""
+                state["settingsAccount"] = codex_account_id(ts.get("account_id"))
             continue
         if etype == "turn_context":
+            state["turnAccount"] = codex_account_id(payload.get("account_id"))
+            if state["turnAccount"] and state["turnAccount"] != state["settingsAccount"]:
+                state["settingsAccount"] = ""
+            state["provider"] = provider_id(payload.get("model_provider_id") or
+                                            payload.get("model_provider")) or state["provider"]
             if isinstance(payload.get("model"), str) and payload["model"]:
                 state["model"] = payload["model"]
             continue
@@ -905,6 +916,14 @@ def _parse_codex_events(lines, mtime, steps, state, account_id):
             continue
         state["total"] = total
         epoch = _event_time(event.get("timestamp"))
+        # A creator is a fallback only. Keep per-event evidence for re-evaluation
+        # when the local quota cache refreshes, including after an append.
+        explicit = (codex_account_id(payload.get("account_id")) or codex_account_id(info.get("account_id"))
+                    or state["turnAccount"])
+        if explicit and explicit != state["settingsAccount"]:
+            state["settingsAccount"] = ""
+        fallback = state["settingsAccount"] or state["creator"]
+        provider = provider_id(payload.get("model_provider_id") or payload.get("model_provider")) or state["provider"]
         steps.append({
             "k": str(len(steps)),
             "t": round(mtime if epoch is None else epoch, 3),
@@ -914,16 +933,12 @@ def _parse_codex_events(lines, mtime, steps, state, account_id):
             "cr": cache_read,
             "cw": cache_write,
             "out": output,
-            **({"codexProvider": state["provider"]} if state["provider"] else {}),
+            **({"codexProvider": provider} if provider else {}),
+            **({"codexAccountId": fallback} if fallback and fallback != account_id else {}),
+            **({"codexEventAccountId": explicit} if explicit else {}),
+            **reset_fields(payload.get("rate_limits")),
         })
     return account_id
-
-
-def codex_account_id(value):
-    value = value.strip().lower() if isinstance(value, str) else ""
-    if re.fullmatch(r"(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|acct[-_][a-z0-9_-]{1,64})", value):
-        return value
-    return ""
 
 
 def codex_thread_metadata(home):
@@ -959,7 +974,7 @@ def codex_thread_metadata(home):
                 epoch /= 1000
             metadata[str(tid)] = {
                 "updated": epoch,
-                "provider": safe_provider(provider),
+                "provider": provider_id(provider),
                 "account_id": codex_account_id(account),
                 "model": model or "openai/gpt-6.1-sol",
                 "tokens": int(tokens or 0),
@@ -1026,8 +1041,9 @@ def codex_thread_view(convs, live_ids):
         latest = max(detailed, key=lambda r: r["mtime"])
         steps = []
         for record in detailed:
+            local = default_source(record.get("sourcePath"), HOME)
             for step in record["steps"]:
-                steps.append(dict(step, codexAccountId=step.get("codexAccountId", record.get("codexAccountId", "")),
+                steps.append(dict(step, codexLocal=local, codexAccountId=step.get("codexAccountId", record.get("codexAccountId", "")),
                                   codexProvider=step.get("codexProvider", record.get("codexProvider", ""))))
         result[base] = dict(latest, id=base, steps=steps)
     return result, live
@@ -1711,6 +1727,7 @@ def finalize_builder(b):
         "cacheReadTokens": b["cacheReadTokens"],
         "cacheWriteTokens": b["cacheWriteTokens"],
         "estimatedTokens": b.get("estimatedTokens", 0),
+        "inferredTokens": b.get("inferredTokens", 0),
         "outputTokens": b["outputTokens"],
         "totalTokens": tot_tok,
         "actualUSD": round(b["actualUSD"], 4),
@@ -1847,8 +1864,10 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
     privacy = bool(os.environ.get("AI_USAGE_HUB_PRIVACY") == "1" or local_cfg.get("privacyMode"))
     detected_sources = discover_sources()
     switcher_meta = load_codex_switcher_metadata()
+    attribution = Attribution(switcher_meta, now_epoch, HOME, BASE_DIR)
     codex_accounts = dict(switcher_meta)
     codex_step_keys = {}
+    codex_proofs = {}
     visible_steps = {}
     min_ep = now_epoch
     for lid, entry in ledger_convs.items():
@@ -1865,19 +1884,49 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         visible_steps[lid] = steps
         if (entry.get("app") or lid.split(":", 1)[0]) != "codex":
             continue
-        keys = [codex_attribution_key(entry, step) for _, step in steps]
+        keys, proofs = zip(*(attribution.resolve(entry, step) for _, step in steps))
         codex_step_keys[lid] = keys
+        codex_proofs[lid] = proofs
         for key in dict.fromkeys(keys):
             if key not in codex_accounts:
-                codex_accounts[key] = codex_attribution_label(key)
+                meta = codex_attribution_label(key)
+                if meta["kind"] == "api" and attribution.profiles.get(meta["apiProvider"]):
+                    name = "MiaoAPI" if meta["apiProvider"] == "miaoapi" else meta["label"]
+                    meta.update(unresolved=True, label=f"{name} · 配置待确认", labelEn=f"{name} · Unconfirmed profile")
+                codex_accounts[key] = meta
 
     public_keys = {key: public_account_key(key) for key in codex_accounts}
-    for index, (key, meta) in enumerate(codex_accounts.items(), 1):
-        if privacy:
-            meta = {**meta, **codex_attribution_label(key)}
-            if meta["kind"] == "account":
+    ordered_keys = sorted(codex_accounts, key=public_keys.get)
+    counters = {"api": 0, "account": 0}
+    for key in ordered_keys:
+        meta = {k: v for k, v in codex_accounts[key].items() if not k.startswith("_")}
+        kind = meta["kind"]
+        if privacy and kind in counters and not meta.get("unresolved"):
+            counters[kind] += 1
+            index = counters[kind]
+            if kind == "account":
                 meta.update(label=f"账号 {index}", labelEn=f"Account {index}")
+            else:
+                meta.update(label=f"API {index}", labelEn=f"API {index}")
+        meta["labelEn"] = meta.get("labelEn") or meta["label"]
         codex_accounts[key] = dict(meta, key=public_keys[key])
+
+    # Match the dashboard's public-key order in exported rows too. Reserve
+    # existing names so a literal alias like "Team · 1" cannot be reused.
+    for field in ("label", "labelEn"):
+        groups = {}
+        for key in ordered_keys:
+            meta = codex_accounts[key]
+            groups.setdefault(meta[field], []).append(meta)
+        for name, group in groups.items():
+            if len(group) < 2:
+                continue
+            index = 1
+            for meta in group:
+                while f"{name} · {index}" in groups:
+                    index += 1
+                meta[field] = f"{name} · {index}"
+                index += 1
 
     scopes = ["all", *APP_LABELS]
     codex_sub_scopes = [f"codex::{ak}" for ak in codex_accounts]
@@ -1930,6 +1979,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         # Legacy Claude project snapshots expose only the session start.
         snapshot = app == "claude" and entry.get("size") == 1
         account_keys = codex_step_keys.get(lid)
+        breakdown = {}
         if not profile:
             counts_by_app[app] += len(steps) if is_xai else 1
         is_archived = lid not in live_ids
@@ -1944,8 +1994,10 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
 
         for index, (ep, s) in enumerate(steps):
             entry_targets = ("all", app)
+            proof = codex_proofs[lid][index] if account_keys else None
             if account_keys:
-                entry_targets += (f"codex::{account_keys[index]}",)
+                account_key = account_keys[index]
+                entry_targets += (f"codex::{account_key}",)
             if ep > max_epoch:
                 max_epoch = ep
             dt_loc = datetime.fromtimestamp(ep, tz=local_tz)
@@ -1997,6 +2049,12 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
 
             token_count = inp + cr + cw + out
             if include_conversations:
+                if account_keys and not profile:
+                    account = codex_accounts[account_key]
+                    part = breakdown.setdefault(account_key, {"key": account["key"], "label": account["label"],
+                                                               "totalTokens": 0, "steps": 0})
+                    part["totalTokens"] += token_count
+                    part["steps"] += sc_cnt
                 c_in += inp
                 c_cr += cr
                 c_cw += cw
@@ -2027,6 +2085,8 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                     recent = activity[target_sc]
                     if ep > (recent["lastAt"] or 0):
                         recent["lastAt"] = ep
+                        if account_keys and target_sc == entry_targets[-1]:
+                            codex_accounts[account_key]["lastAttribution"] = proof
                     if ep > now_epoch - 300:
                         recent["tokens5m"] += token_count
                         recent["steps5m"] += sc_cnt
@@ -2045,6 +2105,8 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                     if ep >= threshold and not (profile and rk == "24h"):
                         b = builders[target_sc][rk]
                         b["steps"] += sc_cnt
+                        if proof in ("switch", "quota", "session"):
+                            b["inferredTokens"] = b.get("inferredTokens", 0) + token_count
                         if estimated:
                             b["estimatedTokens"] = b.get("estimatedTokens", 0) + token_count
                         b["inputTokens"] += inp
@@ -2131,6 +2193,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                 "unpricedSteps": c_unpriced,
                 "archived": is_archived,
                 **({"codexProfile": profile} if profile else {}),
+                **({"codexBreakdown": list(breakdown.values())} if breakdown else {}),
                 **({"codexAccountKey": single_account["key"], "codexAccountLabel": single_account["label"]} if single_account else {}),
             }
         )
@@ -2409,12 +2472,17 @@ def write_html_report(payload):
         raw_title = f"{r['appLabel']} Session #{idx}" if privacy_on and not r.get("codexProfile") else r["title"]
         safe_title = raw_title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         arch_tag = ' <span class="arch">防删归档 / Archived</span>' if r["archived"] else ""
+        allocations = ""
+        if r.get("codexBreakdown") and (not privacy_on or payload.get("privacyMode")):
+            allocations = "".join(
+                f'<div class="sub">{escape(part["label"])} · {part["totalTokens"]:,} tokens · {part["steps"]:,} 步</div>'
+                for part in r["codexBreakdown"])
         if r.get("estimated"):
             arch_tag += ' <span class="arch">数据库汇总 · 时间和细分为估算</span>'
         trs.append(
             f"""<tr>
               <td><span class="app-pill app-{r['app']}">{r['appLabel']}</span></td>
-              <td><div class="title">{safe_title}{arch_tag}</div><div class="sub">{r['lastTime']}</div></td>
+              <td><div class="title">{safe_title}{arch_tag}</div><div class="sub">{r['lastTime']}</div>{allocations}</td>
               <td><span class="badge">{escape(r['models'])}</span></td>
               <td class="num">{'—' if r.get('codexProfile') else r['steps']}</td>
               <td class="num">{r['inputTokens']:,}</td>

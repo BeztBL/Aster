@@ -27,6 +27,8 @@ venv/
 usage_ledger*.json
 openrouter_prices.json
 codex_profile_history.json
+codex_attribution.json
+.codex-attribution.lock
 usage_report.html
 pricing.json
 dashboard.log*

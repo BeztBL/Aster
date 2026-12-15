@@ -7,24 +7,23 @@
 <style>
   :root {
     color-scheme: dark light;
-    --bg: #0b0c11;
-    --glow: radial-gradient(90% 40% at 50% -10%, rgba(110, 124, 255, 0.16), transparent 70%);
-    --panel: rgba(255, 255, 255, 0.035);
-    --panel-2: rgba(255, 255, 255, 0.06);
-    --hover: rgba(255, 255, 255, 0.085);
-    --solid: #262833;
-    --line: rgba(255, 255, 255, 0.07);
-    --line-2: rgba(255, 255, 255, 0.13);
-    --text: #f3f4f8;
-    --text-2: #c3c7d3;
-    --muted: #858ba0;
-    --faint: #5a6074;
-    --accent: #8090ff;
-    --accent-2: #46d3f0;
-    --accent-soft: rgba(128, 144, 255, 0.15);
-    --grad: linear-gradient(90deg, #8090ff, #46d3f0);
-    --amount: linear-gradient(180deg, #ffffff 15%, #bcc5ff 100%);
-    --good: #4fdcaa;
+    --bg: #191a1d;
+    --panel: #242529;
+    --panel-2: rgba(240, 245, 255, .07);
+    --hover: rgba(240, 245, 255, .10);
+    --solid: #494b50;
+    --line: rgba(235, 240, 255, .09);
+    --line-2: rgba(235, 240, 255, .17);
+    --text: #f5f5f7;
+    --text-2: #d0d3da;
+    --muted: #a2a7b1;
+    --faint: #858b97;
+    --accent: #73b4ff;
+    --accent-soft: rgba(77, 157, 255, .14);
+    --control: #0875e5;
+    --grad: linear-gradient(90deg, #488cf2, #61b7ff);
+    --good: #61d9bf;
+    --good-soft: rgba(59, 211, 170, .095);
     --warn: #f7a35a;
     --warn-soft: rgba(247, 163, 90, 0.14);
     --danger: #ff6b70;
@@ -32,34 +31,32 @@
     --c-write: #f385ad;
     --c-uncached: #46c3f2;
     --c-output: #f5c04e;
-    --h0: rgba(255, 255, 255, 0.045);
-    --h1: #262c55;
-    --h2: #3646a3;
-    --h3: #5b74f2;
-    --h4: #8fd3ff;
+    --h0: #35373d;
+    --h1: #274c79;
+    --h2: #316cb4;
+    --h3: #4996eb;
+    --h4: #80c4ff;
     --sheet: rgba(22, 24, 31, 0.97);
     --shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.4);
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #f3f4f8;
-      --glow: radial-gradient(90% 40% at 50% -10%, rgba(81, 99, 245, 0.10), transparent 70%);
-      --panel: #ffffff;
-      --panel-2: rgba(15, 23, 42, 0.045);
-      --hover: rgba(15, 23, 42, 0.07);
-      --solid: #ffffff;
-      --line: rgba(15, 23, 42, 0.07);
-      --line-2: rgba(15, 23, 42, 0.13);
-      --text: #11131d;
-      --text-2: #3b4157;
-      --muted: #6b7184;
-      --faint: #a0a5b5;
-      --accent: #4f5ef0;
-      --accent-2: #0aa8c9;
-      --accent-soft: rgba(79, 94, 240, 0.09);
-      --grad: linear-gradient(90deg, #4f5ef0, #0aa8c9);
-      --amount: linear-gradient(180deg, #11131d 20%, #3a47d6 100%);
-      --good: #0e9f6e;
+      --bg: #f1f2f5;
+      --panel: #fff;
+      --panel-2: rgba(25, 39, 55, .06);
+      --hover: rgba(25, 39, 55, .09);
+      --solid: #fff;
+      --line: rgba(25, 39, 55, .085);
+      --line-2: rgba(25, 39, 55, .15);
+      --text: #17191e;
+      --text-2: #414854;
+      --muted: #616978;
+      --faint: #747d8c;
+      --accent: #0465cf;
+      --accent-soft: #eaf3ff;
+      --grad: linear-gradient(90deg, #1869df, #459ff8);
+      --good: #00785f;
+      --good-soft: #eaf8f3;
       --warn: #db740d;
       --warn-soft: rgba(219, 116, 13, 0.10);
       --danger: #e0353b;
@@ -67,11 +64,11 @@
       --c-write: #cb4379;
       --c-uncached: #0ea5e9;
       --c-output: #e2920f;
-      --h0: rgba(15, 23, 42, 0.055);
-      --h1: #dbe0ff;
-      --h2: #a7b4ff;
-      --h3: #6476f5;
-      --h4: #2c3bd1;
+      --h0: #ebedf2;
+      --h1: #c6e3ff;
+      --h2: #81bcff;
+      --h3: #3c8af0;
+      --h4: #0b57c7;
       --sheet: rgba(255, 255, 255, 0.98);
       --shadow: 0 20px 44px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
     }
@@ -82,23 +79,26 @@
   html { background: var(--bg); }
   body {
     width: 100%; max-width: 640px; min-height: 100vh; margin: 0 auto;
-    padding: 16px 14px 14px; position: relative;
+    padding: 12px 13px 14px; position: relative;
     font: 12px/1.4 system-ui, sans-serif;
     color: var(--text); -webkit-font-smoothing: antialiased;
-    background: var(--bg) var(--glow) no-repeat;
+    background: var(--bg);
   }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .rd { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
   .tn { font-variant-numeric: tabular-nums; }
 
   /* Header */
   .top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; position: relative; z-index: 20; }
+  .app-mark { width: 26px; height: 26px; flex-shrink: 0; }
   .title-block { display: flex; align-items: baseline; gap: 9px; flex: 1; min-width: 0; }
-  .title { font-size: 14px; font-weight: 650; letter-spacing: -0.2px; }
+  .title { font-size: 15px; font-weight: 650; letter-spacing: -0.2px; }
   .status { font-size: 10.5px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   .actions { display: flex; gap: 2px; flex-shrink: 0; }
   .icon-btn {
     height: 26px; min-width: 26px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent;
-    color: var(--muted); font: 600 10.5px -apple-system, sans-serif; cursor: pointer;
+    color: var(--text-2); font: 600 11px -apple-system, sans-serif; cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center; transition: background 0.15s, color 0.15s;
   }
   .icon-btn:hover { background: var(--hover); color: var(--text); }
@@ -109,39 +109,47 @@
   .notice { background: var(--panel-2); color: var(--text-2); border-radius: 10px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; margin-bottom: 10px; user-select: text; }
   .notice[data-error="true"] { background: var(--warn-soft); color: var(--warn); }
 
-  /* Range tabs */
-  .ranges { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-  .range { text-align: center; padding: 4px 0 8px; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; transition: color 0.2s; }
-  .range:hover { color: var(--text-2); }
-  .range.active { color: var(--text); font-weight: 600; }
-  .rthumb { position: absolute; left: 0; bottom: -1px; width: 20%; height: 2px; transform: translateX(calc(var(--i, 0) * 100%)); transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .rthumb::after { content: ""; position: absolute; left: 28%; right: 28%; top: 0; bottom: 0; border-radius: 2px; background: var(--grad); }
+  /* The time selector applies to totals and charts. Activity always uses a rolling window. */
+  .ranges { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--panel-2); border-radius: 9px; padding: 3px; margin-bottom: 10px; }
+  .range { position: relative; padding: 4px 0; line-height: 17px; background: none; border: 0; font: inherit; font-weight: 500; color: var(--text-2); cursor: pointer; }
+  .range:hover { color: var(--text); }
+  .range.active { color: var(--text); font-weight: 650; }
+  .rthumb { position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 5); border-radius: 6px; background: var(--solid); box-shadow: 0 1px 3px #0002, 0 0 0 0.5px #0001; transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .23s cubic-bezier(.2,.8,.2,1); }
 
-  /* Hero */
-  .hero { padding: 0 3px 13px; }
-  .hero-head, .hero-body { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .eyebrow { font-size: 12px; font-weight: 550; color: var(--text-2); }
-  #scopeSelect { background-color: var(--panel-2); border: 1px solid var(--line); border-radius: 99px; padding-left: 10px; }
-  .hero-body { flex-wrap: wrap; gap: 2px 12px; }
-  .amount { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 46px; font-weight: 700; letter-spacing: -1.8px; line-height: 1.05; margin-top: 4px; white-space: nowrap; color: var(--text); }
-  .amount .int { background: var(--amount); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .amount .cur, .amount .dec { font-size: 0.46em; color: var(--muted); letter-spacing: -0.2px; }
-  .amount .cur { vertical-align: 0.8em; margin-right: 4px; }
-  .cache-facts { display: grid; gap: 2px; text-align: right; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* Overview */
+  .hero-head, .hero-body { display: flex; align-items: center; gap: 10px; }
+  .eyebrow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; color: var(--text-2); }
+  #scopeSelect { background-color: var(--panel-2); padding: 5px 22px 5px 10px; font-size: 12px; font-weight: 600; }
+  .hero-body { align-items: flex-start; margin: 12px 0 11px; gap: 0; }
+  .hero-stat { width: 50%; min-width: 0; }
+  .hero-stat + .hero-stat { padding-left: 14px; border-left: 1px solid var(--line); }
+  .hero-stat > span { font-size: 11px; font-weight: 500; color: var(--muted); }
+  .amount { font: 650 clamp(22px, 7.1vw, 31px)/1.2 ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.8px; margin-top: 2px; white-space: nowrap; }
+  .amount.wide { font-size: clamp(18px, 5.75vw, 26px); }
+  .amount.extra-wide { font-size: clamp(14px, 4.5vw, 23px); }
+  .amount .dec, .amount .unit { font-size: .75em; }
+  .amount .cur { font-size: .76em; margin-right: 1px; }
+  .cache-facts, .facts { display: flex; flex-wrap: wrap; gap: 1px 8px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
   .cache-facts b { color: var(--text-2); font-weight: 600; }
   .cache-facts .saving b { color: var(--good); }
-  .facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .recent:not([hidden]) {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px;
-    margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10.5px;
-  }
+  .recent, .jump { display: flex; align-items: center; gap: 4px 8px; font-size: 11px; color: var(--muted); }
+  .recent { flex-wrap: wrap; padding: 8px 10px; border-radius: 9px; background: var(--panel-2); }
+  .recent.has-usage { background: var(--good-soft); }
   .recent-window { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
-  .recent-window::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
-  .recent.has-usage .recent-window::before { background: var(--good); }
-  .recent-window b { color: var(--text); font-weight: 600; }
+  .recent-window svg { width: 16px; height: 16px; color: var(--faint); }
+  .recent.has-usage .recent-window svg, .recent.has-usage b { color: var(--good); }
+  .recent-window b { font-size: 12px; color: var(--text); font-weight: 650; }
   #recentTime { margin-left: auto; }
-  .distribution { margin-top: 13px; }
-  .distribution-label { color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+  .jump { width: 100%; margin-top: 6px; padding: 5px 4px; border-radius: 6px; font-family: inherit; border: 0; background: transparent; cursor: pointer; text-align: left; }
+  .jump:hover { background: var(--hover); }
+  .jump::after { content: ""; height: 5px; width: 5px; border: solid var(--muted); border-width: 1.4px 1.4px 0 0; transform: rotate(45deg); margin-right: 4px; }
+  .jump .attribution { display: flex; align-items: center; gap: 8px; }
+  .jump .proof { font-size: 10px; }
+  .api-tag { padding: 1px 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 650; }
+  .jump > :not(.name) { flex-shrink: 0; }
+  .jump .name { margin-right: auto; }
+  .distribution { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
+  .distribution-label { color: var(--muted); font-size: 10.5px; margin-bottom: 5px; }
   .scope-mix { display: flex; gap: 2px; height: 5px; background: var(--panel-2); border-radius: 5px; overflow: hidden; }
   .scope-mix i { min-width: 1px; }
   .scope-legend { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 4px; }
@@ -150,25 +158,44 @@
   .scope-legend i { width: 6px; height: 6px; border-radius: 2px; }
   .scope-legend b { font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; }
   .scope-empty { color: var(--muted); font-size: 10.5px; padding: 3px 0; }
-  .codex-accts { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
-  .codex-accts-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
-  .codex-accts-head .distribution-label { margin-bottom: 0; }
-  .acct-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  /* Codex sources. Scoping a report never changes the selection in Account Switcher. */
+  .codex-accts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .acct-reset { font: 550 11px system-ui; color: var(--accent); background: var(--accent-soft); border-radius: 6px; border: none; padding: 4px 8px; cursor: pointer; }
+  .acct-reset[aria-pressed="true"] { color: var(--muted); background: var(--panel-2); }
+  .acct-row { display: grid; grid-template-columns: minmax(0,1fr) 84px 77px; gap: 8px; align-items: center; text-align: right; }
+  .acct-cols { margin: 10px 0 4px; font-size: 10px; color: var(--muted); }
+  .acct-row > :first-child { text-align: left; }
+  .acct-chips { margin: 0 -7px; padding: 0 2px; max-height: 258px; overflow-y: auto; }
   .acct-chip {
-    display: inline-flex; max-width: 100%; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 99px;
-    border: 1px solid var(--line); background: var(--panel-2); color: var(--text-2);
-    font: 500 10.5px -apple-system, "PingFang SC", sans-serif; cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    width: 100%; margin: 1px 0; padding: 7px 5px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--text); font: inherit; cursor: pointer;
   }
-  .acct-chip:hover { color: var(--text); border-color: var(--faint); }
-  .acct-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
-  .acct-chip.dim { opacity: 0.58; }
-  .acct-chip i { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-  .acct-chip i + span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .acct-chip b, .acct-tag { flex-shrink: 0; }
-  .acct-chip b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
-  .acct-tag { font-size: 9px; font-weight: 650; padding: 0 4px; border-radius: 4px; background: var(--hover); color: var(--muted); line-height: 1.45; }
-  .acct-chip.active .acct-tag { background: var(--accent); color: #fff; }
+  .acct-chip:hover { background: var(--hover); }
+  .acct-chip.active { background: var(--accent-soft); }
+  .acct-chip.active .name { color: var(--accent); }
+  .acct-chip:focus-visible { outline-offset: -2px; }
+  .identity { min-width: 0; display: flex; gap: 8px; align-items: center; }
+  .acct-icon { display: grid; place-items: center; flex-shrink: 0; width: 27px; height: 27px; border-radius: 8px; background: var(--panel-2); font-size: 9px; font-weight: 700; color: var(--text-2); }
+  .acct-icon svg { width: 16px; height: 16px; }
+  .acct-icon.api { color: var(--accent); background: var(--accent-soft); }
+  .acct-icon.unknown { color: var(--warn); background: var(--warn-soft); }
+  .acct-info { min-width: 0; flex: 1; display: grid; gap: 1px; }
+  .name { display: flex; min-width: 0; font-weight: 600; font-size: 12px; color: var(--text); white-space: nowrap; }
+  .name > span { overflow: hidden; text-overflow: ellipsis; }
+  .name > b { font: inherit; flex-shrink: 0; white-space: pre; }
+  .acct-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 1px 5px; font-size: 10px; color: var(--muted); }
+  .acct-meta strong { font-weight: 550; color: var(--text-2); }
+  .acct-meta .latest { color: var(--good); }
+  .acct-rolling { font-size: 12px; color: var(--muted); }
+  .acct-rolling.live { color: var(--good); font-weight: 600; }
+  .acct-share { font-size: 11px; color: var(--text-2); }
+  .acct-share i { display: block; margin-top: 3px; background: var(--panel-2); border-radius: 3px; height: 3px; }
+  .acct-share i > b { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .acct-more { width: 100%; padding: 7px 0 0; margin-top: 4px; border: 0; border-top: 1px solid var(--line); background: none; font: 550 11px system-ui; color: var(--accent); cursor: pointer; }
+  .acct-more:hover { text-decoration: underline; }
+  .basis { margin-top: 6px; }
+  .basis summary { color: var(--muted); font-size: 10.5px; cursor: pointer; }
+  .basis .note { margin-top: 4px; line-height: 1.5; }
   .acct-quota { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .acct-quota b { color: var(--text-2); font-weight: 600; }
   .token-details { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
@@ -188,7 +215,7 @@
   /* Panels */
   .panel { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; margin-bottom: 9px; }
   .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  .p-title { font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .p-title { font-size: 12.5px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .p-side { font-size: 10px; color: var(--muted); flex-shrink: 0; }
   .tools { display: flex; gap: 4px; flex-shrink: 0; }
   .pills { display: inline-flex; gap: 1px; padding: 2px; border-radius: 7px; background: var(--panel-2); }
@@ -197,10 +224,10 @@
   .pill.active { background: var(--solid); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
 
   /* Heat grid */
-  .hmeta { display: flex; gap: 14px; margin-bottom: 10px; }
+  .hmeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; margin-bottom: 10px; }
   .hmeta div { min-width: 0; }
   .hmeta .k { font-size: 10px; color: var(--muted); }
-  .hmeta .v { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; margin-top: 1px; white-space: nowrap; }
+  .hmeta .v { display: flex; flex-wrap: wrap; align-items: baseline; font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; margin-top: 1px; white-space: nowrap; }
   .hmeta .v small { font-size: 10px; color: var(--muted); font-weight: 500; margin-left: 4px; font-family: -apple-system, sans-serif; }
   .heat { position: relative; }
   .heat svg { display: block; width: 100%; overflow: visible; }
@@ -237,10 +264,10 @@
   .btns { display: flex; gap: 6px; margin-top: 10px; }
   .btn { border: 0; border-radius: 8px; padding: 6px 11px; font: 600 11px -apple-system, "PingFang SC", sans-serif; cursor: pointer; background: var(--panel-2); color: var(--text); }
   .btn:hover { background: var(--hover); }
-  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.primary { background: var(--control); color: #fff; }
 
   /* Models */
-  .models { max-height: 172px; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
+  .models { max-height: 202px; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
   .models.more { -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
   .models.more.end { -webkit-mask-image: none; mask-image: none; }
   .models::-webkit-scrollbar { width: 4px; }
@@ -303,23 +330,51 @@
     background: var(--solid) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b909c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 7px center;
   }
   .seg-mini { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--solid); gap: 2px; }
-  .seg-mini span { font-size: 10.5px; font-weight: 600; color: var(--muted); padding: 2px 10px; border-radius: 5px; cursor: pointer; }
-  .seg-mini span.active { background: var(--accent); color: #fff; }
+  .seg-mini button { font: inherit; border: 0; background: none; color: inherit; font-size: 10.5px; font-weight: 600; color: var(--muted); padding: 2px 10px; border-radius: 5px; cursor: pointer; }
+  .seg-mini button.active { background: var(--control); color: #fff; }
   .switch { position: relative; width: 32px; height: 18px; flex-shrink: 0; cursor: pointer; }
   .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
   .switch span { position: absolute; inset: 0; border-radius: 99px; background: var(--hover); transition: background 0.2s; }
   .switch span::before { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::before { transform: translateX(14px); }
+  @media (max-width: 406px) {
+    .acct-row { grid-template-columns: minmax(0,1fr) 66px 68px; gap: 5px; }
+    .identity { gap: 5px; }
+    .jump .attribution { flex-direction: column; align-items: flex-end; gap: 0; }
+    .hero-stat + .hero-stat { padding-left: 9px; }
+    .cache-facts { font-size: 10px; gap: 0 5px; }
+  }
   @media (max-width: 374px) {
+    body { padding: 9px; }
+    .panel { padding: 10px; }
+    .acct-row { grid-template-columns: minmax(0,1fr) 53px 63px; }
+    .acct-icon { width: 23px; height: 23px; font-size: 8px; }
+    .acct-cols { font-size: 9px; }
+    .hero-stat > span { font-size: 10px; }
+    .recent { padding: 6px 8px; }
+    .top { gap: 7px; }
+    .jump { gap: 5px; font-size: 10px; }
+    .jump .name { font-size: 11px; }
+    .hmeta .v { font-size: 12px; }
     .title-block { flex-direction: column; gap: 0; }
     .chart-head { flex-wrap: wrap; gap: 5px; }
     .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
   }
 </style>
 </head>
 <body>
   <header class="top">
+    <svg class="app-mark" aria-hidden="true" viewBox="0 0 256 256">
+      <defs><linearGradient id="markFill" x2="1" y2="1">
+        <stop stop-color="#5289ff"/><stop offset="1" stop-color="#a35fff"/>
+      </linearGradient></defs>
+      <rect x="4" y="4" width="248" height="248" rx="58" fill="url(#markFill)"/>
+      <path fill="white" d="M139 48h9l-12 60h46l-63 100h-9l12-66H76z"/>
+    </svg>
     <div class="title-block">
       <div class="title" id="appTitle">AI 编程用量</div>
       <div class="status" id="updatedText"></div>
@@ -335,34 +390,55 @@
 
   <div class="ranges" id="rangeBar"></div>
 
-  <section class="hero">
+  <section class="panel hero tn">
     <div class="hero-head">
-      <div class="eyebrow" id="heroLabel"></div>
       <select id="scopeSelect" onchange="selectScope(this.value)"></select>
+      <div class="eyebrow" id="scopeCaption"></div>
     </div>
     <div class="hero-body">
-      <div class="amount" id="heroUSD"><span class="cur">$</span><span class="int">0</span><span class="dec">.00</span></div>
-      <div class="cache-facts" id="cacheFacts"></div>
+      <div class="hero-stat">
+        <span id="tokensLabel"></span>
+        <div class="amount" id="heroTokens"></div>
+        <div class="facts" id="heroFacts"></div>
+      </div>
+      <div class="hero-stat">
+        <span id="heroLabel"></span>
+        <div class="amount" id="heroUSD"></div>
+        <div class="cache-facts" id="cacheFacts"></div>
+      </div>
     </div>
-    <div class="facts" id="heroFacts"></div>
-    <div class="note" id="codexProfileNote" hidden></div>
-    <div class="note" id="codexEstimateNote" hidden></div>
-    <div class="recent tn" id="recentActivity" hidden>
-      <span class="recent-window"><span id="recentLabel"></span><b id="recentCount"></b></span>
+    <div class="recent" id="recentActivity" hidden>
+      <span class="recent-window">
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M1 10h4l3-8 4 16 3-8h4"/></svg>
+        <span id="recentLabel"></span><b id="recentCount"></b>
+      </span>
       <span id="recentTime"></span>
     </div>
-    <div class="distribution">
+    <button class="jump" type="button" id="latestCodex" hidden></button>
+    <div class="distribution" id="appDistribution">
       <div class="distribution-label" id="shareLabel"></div>
       <div class="scope-mix" id="scopeMix" aria-hidden="true"></div>
       <div class="scope-legend" id="scopeLegend"></div>
     </div>
-    <div class="codex-accts" id="codexAccountSection" hidden>
-      <div class="codex-accts-head">
-        <div class="distribution-label" id="codexAcctLabel"></div>
-      </div>
-      <div class="scope-mix" id="codexAcctMix" aria-hidden="true"></div>
-      <div class="acct-chips" id="codexAcctChips"></div>
+    <details class="basis" id="usageBasis" hidden>
+      <summary id="basisLabel"></summary>
+      <div class="note" id="codexInferredNote" hidden></div>
+      <div class="note" id="codexProfileNote" hidden></div>
+      <div class="note" id="codexEstimateNote" hidden></div>
+      <div class="note" id="priceNote" hidden></div>
+    </details>
+  </section>
+
+  <section class="panel tn" id="codexAccountSection" hidden>
+    <div class="codex-accts-head">
+      <div class="p-title" id="codexAcctLabel"></div>
+      <button class="acct-reset" type="button" data-account="all" onclick="selectCodexAccount('all')"></button>
     </div>
+    <div class="acct-row acct-cols">
+      <span id="acctSource"></span><span id="acctWindow"></span><span id="acctShare"></span>
+    </div>
+    <div class="acct-chips" id="codexAcctChips"></div>
+    <button class="acct-more" type="button" id="acctMore" aria-controls="codexAcctChips" hidden></button>
   </section>
 
   <section class="panel">
@@ -412,7 +488,7 @@
     <div class="sheet-head"><span id="settingsTitle">设置</span><button class="icon-btn" onclick="closeSettings()"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="glabel" id="spSecMenu"></div>
     <div class="group">
-      <div class="row"><span id="lblLangRow"></span><div class="seg-mini"><button type="button" id="lopt_zh" onclick="setLangExplicit('zh')" style="border:0;background:none;color:inherit;font:inherit;cursor:pointer">中文</button><button type="button" id="lopt_en" onclick="setLangExplicit('en')" style="border:0;background:none;color:inherit;font:inherit;cursor:pointer">EN</button></div></div>
+      <div class="row"><span id="lblLangRow"></span><div class="seg-mini"><button type="button" id="lopt_zh" onclick="setLangExplicit('zh')">中文</button><button type="button" id="lopt_en" onclick="setLangExplicit('en')">EN</button></div></div>
       <div class="row mac-only" hidden><span id="lblBarScope"></span><select id="barScopeSelect" onchange="BAR_SCOPE=this.value;postAction('setBarScope', this.value)"></select></div>
       <div class="row mac-only" hidden><span id="lblBarStyle"></span><select id="barStyleSelect" onchange="BAR_STYLE=this.value;postAction('setBarStyle', this.value)"></select></div>
       <div class="row mac-only" hidden><span id="lblShowDock"></span><label class="switch"><input type="checkbox" id="dockToggle" onchange="postAction('setShowInDock', this.checked)"><span></span></label></div>
@@ -433,6 +509,7 @@
   let DATA = null;
   let CURRENT_SCOPE = 'all';
   let CURRENT_CODEX_ACCOUNT = 'all';
+  let ACCOUNTS_EXPANDED = false;
   let CURRENT_RANGE = 'today';
   let CHART_GRAN = 'today_15m';
   let CHART_MODE = 'tokens';
@@ -446,7 +523,6 @@
   const RANGES = ['today', '24h', '7d', 'month', 'all'];
   const SCOPES = ['all', 'agy', 'claude', 'codex', 'gemini', 'dsh', 'xai'];
   const APP_COLORS = { all: '#8090ff', agy: '#5b8cff', claude: '#ff8a3d', codex: '#22c993', gemini: '#ef75b6', dsh: '#a07bff', xai: '#22c3c3' };
-  const CODEX_ACCT_PALETTE = ['#22c993', '#38bdf8', '#a07bff', '#f59e0b', '#ec4899', '#94a3b8'];
   const CLIENT_LABELS = new Map([
     ['codex', 'Codex'], ['claude', 'Claude Code'], ['gemini', 'Gemini CLI'], ['agy', 'Antigravity'],
     ['dsh', 'DeepSeek'], ['cursor', 'Cursor'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'],
@@ -498,7 +574,10 @@
       convSteps: (c, s) => `${c} 会话 · ${s} 步`,
       updatedSub: (p, t) => `价格 ${p || '离线估算'} · 数据 ${t}`,
       pricingHint: '今日价格随同步更新，历史按日锁定。启用前的历史用首次可用价格补录。',
-      heroTitle: rg => `${rg}等效 API 价值`,
+      heroTitle: '等效 API 价值', tokensLabel: rg => `${rg} Token`,
+      basisLabel: '统计说明', inferred: n => `推定归属 ${n} Token`,
+      inferredHelp: n => `Codex 有 ${n} Token 由切换记录、会话信息或额度窗口推定归属。`,
+      refresh: '刷新用量',
       scopeLabel: '选择平台', noShare: '该时段暂无可计算的占比', costShare: '各平台金额占比', tokenShare: '各平台 Token 占比',
       tokenDetails: rg => `${rg} Token 构成`, updatedTime: time => `更新于 ${time}`,
       noRecords: '该时间段暂无调用记录',
@@ -521,14 +600,17 @@
       xaiRate: m => m === 'grok-4.7-fast' ? 'xAI 官方报价' : `${m === 'x-ai/grok-4.7' ? 'Grok 4.7' : 'Grok 4.5'} 报价`,
       xaiImages: n => `${fmtCompact(n)} 张生成图`, xaiImageInputs: n => `${fmtCompact(n)} 张输入图`, xaiVideo: n => `${fmtCompact(n)} 秒视频`,
       unpriced: n => `${n} 条缺报价`, noQuote: '缺报价',
-      codexAcctShare: '按 Codex 账号 / API 筛选',
-      codexAcctAll: '全部账号',
-      codexAcctActive: '已配置',
+      codexAcctShare: 'Codex 用量归属', codexAcctAll: '全部来源', codexAcctActive: '切换器选中',
+      acctSource: '账号 / API', acctWindow: '5 分钟 Token', acctTokens: 'Token 占比', acctValue: '金额占比',
+      proof: { event: '事件明示', switch: '切换推定', session: '会话推定', provider: '服务商', unresolved: '待确认', quota: '额度推定' },
+      latest: '最近计入', lastCodex: 'Codex 最近计入', pending: '待确认', multiple: n => `${n} 个来源`,
+      switchHelp: '切换器选中的是当前配置。最近计入的来源以最新一条带时间的 Token 记录为准。点选来源只会筛选用量。',
+      acctMore: n => `展开其余 ${n} 个来源`, acctLess: '收起来源', quota: '切换器缓存额度',
       codexQuota5h: p => `5h 剩余 <b>${p}%</b>`,
       codexQuotaWeek: p => `周剩余 <b>${p}%</b>`,
       codexApiTitle: name => `${name} · API 累计消耗`,
-      codexAcctSubFoot: (used, fee) => `本月 API 等效估值 $${used}，参考月费 $${fee}`,
-      footerSummary: (tot, c) => `已归档 ${tot} 会话 · AGY ${c.agy || 0} · Claude ${c.claude || 0} · Codex ${c.codex || 0}${c.gemini ? ` · Gemini CLI ${c.gemini}` : ''} · DSH ${c.dsh || 0}${c.xai ? ` · xAI ${c.xai}` : ''}`,
+      codexAcctSubFoot: '进度条比较本月等效价值与参考月费。',
+      footerSummary: tot => `已归档 ${tot} 个会话`,
       ttTotal: '时段小计', ttCached: '缓存读写', ttUncached: '未缓存输入', ttOutput: '输出/思考', ttCum: '区间累计'
     },
     en: {
@@ -565,12 +647,15 @@
       convSteps: (c, s) => `${c} chats · ${s} steps`,
       updatedSub: (p, t) => `Prices ${p || 'offline'} · Data ${t}`,
       pricingHint: 'Today uses the latest synced rates. Past days keep their saved rates.',
-      heroTitle: rg => `${rg} · API equivalent`,
+      heroTitle: 'API equivalent', tokensLabel: rg => `${rg} · Tokens`,
+      basisLabel: 'Usage details', inferred: n => `${n} tokens inferred`,
+      inferredHelp: n => `The source of ${n} Codex tokens was inferred from switch history, session details or quota windows.`,
+      refresh: 'Refresh usage',
       scopeLabel: 'Select app', noShare: 'No share data for this period', costShare: 'Share of API value by app', tokenShare: 'Share of tokens by app',
       tokenDetails: rg => `${rg} · Token breakdown`, updatedTime: time => `Updated ${time}`,
       noRecords: 'No usage in this window',
       subTitle: (name, usd) => `${name} · $${usd}/mo`,
-      planUsed: (u, s) => `$${u} used of $${s} plan`,
+      planUsed: (u, s) => `$${u} equivalent / $${s} monthly fee`,
       subDone: r => `${r}x`,
       subFootDone: diff => `$${diff} above the monthly plan (+ $10/mo API credit)`,
       subFootLeft: (left, sub) => `$${left} away from breaking even on the $${sub}/mo plan`,
@@ -588,14 +673,17 @@
       xaiRate: m => m === 'grok-4.7-fast' ? 'xAI rate' : `${m === 'x-ai/grok-4.7' ? 'Grok 4.7' : 'Grok 4.5'} rate`,
       xaiImages: n => `${fmtCompact(n)} images`, xaiImageInputs: n => `${fmtCompact(n)} input images`, xaiVideo: n => `${fmtCompact(n)}s video`,
       unpriced: n => `${n} unpriced`, noQuote: 'Unpriced',
-      codexAcctShare: 'Filter by Codex account / API',
-      codexAcctAll: 'All accounts',
-      codexAcctActive: 'Configured',
+      codexAcctShare: 'Codex usage by source', codexAcctAll: 'All sources', codexAcctActive: 'Switcher selection',
+      acctSource: 'Account / API', acctWindow: '5m tokens', acctTokens: 'Token share', acctValue: 'Value share',
+      proof: { event: 'Event log', switch: 'Via switch', session: 'Via session', provider: 'Provider', unresolved: 'Unconfirmed', quota: 'Via quota' },
+      latest: 'Last logged', lastCodex: 'Latest Codex', pending: 'Unconfirmed', multiple: n => `${n} sources`,
+      switchHelp: 'Switcher selection shows the current configuration. Last logged marks the latest timed token event. Selecting a row only filters usage.',
+      acctMore: n => `Show ${n} more ${n === 1 ? 'source' : 'sources'}`, acctLess: 'Show fewer sources', quota: 'Cached quota from Switcher',
       codexQuota5h: p => `5h left <b>${p}%</b>`,
       codexQuotaWeek: p => `Weekly left <b>${p}%</b>`,
       codexApiTitle: name => `${name} · API total`,
-      codexAcctSubFoot: (used, fee) => `API value this month: $${used}. Reference monthly fee: $${fee}.`,
-      footerSummary: (tot, c) => `${tot} archived · AGY ${c.agy || 0} · Claude ${c.claude || 0} · Codex ${c.codex || 0}${c.gemini ? ` · Gemini CLI ${c.gemini}` : ''} · DSH ${c.dsh || 0}${c.xai ? ` · xAI ${c.xai}` : ''}`,
+      codexAcctSubFoot: 'The bar compares monthly API value with the reference fee.',
+      footerSummary: tot => `${tot} archived ${tot === 1 ? 'session' : 'sessions'}`,
       ttTotal: 'Slot total', ttCached: 'Cache R/W', ttUncached: 'Uncached in', ttOutput: 'Output', ttCum: 'Cumulative'
     }
   };
@@ -817,6 +905,8 @@
   function applyStaticTranslations() {
     const t = T();
     document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+    $('refreshBtn').title = t.refresh;
+    $('gearBtn').title = t.settingsTitle;
     $('langBtn').textContent = LANG === 'zh' ? 'EN' : '中文';
     $('lopt_zh').classList.toggle('active', LANG === 'zh');
     $('lopt_en').classList.toggle('active', LANG === 'en');
@@ -884,77 +974,136 @@
   function codexAcctMeta(key) {
     return codexAccountsList().find(a => a.key === key) || null;
   }
-  function codexAcctLabel(acct) {
-    if (!acct) return '';
-    return (LANG === 'en' && acct.labelEn) ? acct.labelEn : acct.label;
+  function codexBaseLabel(acct) {
+    if (acct.kind === 'unknown') return T().pending;
+    return (LANG === 'en' && acct.labelEn) || acct.label || acct.kind;
   }
-  function codexAcctColor(acct, idx) {
-    if (acct.kind === 'api') return '#ff8a3d';
-    if (acct.kind === 'profile') return '#94a3b8';
-    return CODEX_ACCT_PALETTE[idx % CODEX_ACCT_PALETTE.length];
+  // Key order keeps duplicate names consistent when the switcher reorders profiles.
+  function codexOrdinal(acct) {
+    const name = codexBaseLabel(acct);
+    const keys = codexAccountsList().filter(a => codexBaseLabel(a) === name).map(a => a.key).sort();
+    return keys.length > 1 ? ' · ' + (keys.indexOf(acct.key) + 1) : '';
+  }
+  function codexAcctLabel(acct) {
+    return codexBaseLabel(acct) + codexOrdinal(acct);
+  }
+  function sourceName(item) {
+    const name = codexBaseLabel(item.acct);
+    // Preserve the ending for long account aliases and API profiles.
+    const tail = name.length > 16 ? Array.from(name).slice(-5).join('') : '';
+    const prefix = tail ? name.slice(0, -tail.length) : name;
+    return `<span class="name"><span>${escapeHtml(prefix)}</span><b>${escapeHtml(tail)}${codexOrdinal(item.acct)}</b></span>`;
+  }
+  function attributionHint(acct, t) {
+    if (acct?.unresolved || acct?.kind === 'unknown') return t.proof.unresolved;
+    return t.proof[acct?.lastAttribution] || '';
+  }
+  function sourceIcon(kind) {
+    if (kind === 'api') return '<span class="acct-icon api">API</span>';
+    if (kind === 'unknown') return '<span class="acct-icon unknown" aria-hidden="true">?</span>';
+    const symbol = kind === 'profile'
+      ? '<path d="M10 2v10m-4-4 4 4 4-4M3 12v4q0 1 1 1h12q1 0 1-1v-4"/>'
+      : '<circle cx="10" cy="6" r="3.4"/><path d="M3.5 17c0-6.6 13-6.6 13 0"/>';
+    return `<span class="acct-icon"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbol}</svg></span>`;
   }
   function selectCodexAccount(key) {
     CURRENT_CODEX_ACCOUNT = CURRENT_CODEX_ACCOUNT === key ? 'all' : key;
     render();
   }
   function renderCodexAccounts() {
-    const sec = $('codexAccountSection');
-    const accounts = codexAccountsList();
-    const scopes = (DATA && DATA.codexAccountScopes) || {};
+    const sec = $('codexAccountSection'), list = $('codexAcctChips'), jump = $('latestCodex');
+    const accounts = codexAccountsList(), scopes = DATA.codexAccountScopes || {};
     if (CURRENT_CODEX_ACCOUNT !== 'all' &&
         (!scopes[CURRENT_CODEX_ACCOUNT] || !codexAcctMeta(CURRENT_CODEX_ACCOUNT))) {
       CURRENT_CODEX_ACCOUNT = 'all';
     }
-    if (CURRENT_SCOPE !== 'codex' || !accounts.length) {
-      sec.hidden = true;
-      $('codexAcctChips').replaceChildren();
-      return;
-    }
     const t = T();
-    const total = (DATA.scopes.codex && DATA.scopes.codex.ranges && DATA.scopes.codex.ranges[CURRENT_RANGE]) || {};
+    const total = DATA.scopes.codex?.ranges?.[CURRENT_RANGE] || {};
     const byTokens = num(total.actualUSD) <= 0 && num(total.totalTokens) > 0;
     const field = byTokens ? 'totalTokens' : 'actualUSD';
     const denom = num(total[field]);
-
-    const items = accounts.map((acct, idx) => {
-      const range = (scopes[acct.key] && scopes[acct.key].ranges && scopes[acct.key].ranges[CURRENT_RANGE]) || {};
-      return { acct, idx, color: codexAcctColor(acct, idx), range, amount: num(range[field]) };
-    }).filter(x => num(x.range.totalTokens) > 0 || x.amount > 0 || x.acct.key === CURRENT_CODEX_ACCOUNT ||
-      x.acct.kind === 'account' || x.acct.kind === 'api');
-
-    // Keep a way back to all accounts when a selected profile has no usage in a new range.
-    sec.hidden = CURRENT_CODEX_ACCOUNT === 'all' && items.length < 2 &&
-      !items.some(x => x.acct.kind === 'account' || x.acct.kind === 'api');
+    const items = accounts.map(acct => {
+      const scope = scopes[acct.key] || {};
+      const range = scope.ranges?.[CURRENT_RANGE] || {};
+      const activity = scope.activity || {};
+      const at = validEventTime(activity.lastAt) ? activity.lastAt : 0;
+      return { acct, range, activity, at, amount: num(range[field]), selected: acct.key === CURRENT_CODEX_ACCOUNT };
+    }).filter(x => x.at || x.selected || num(x.range.totalTokens) || x.amount || x.acct.kind !== 'profile');
+    const latestAt = items.reduce((max, x) => Math.max(max, x.at), 0);
+    const latest = items.filter(x => x.at && x.at === latestAt);
+    const latestItem = latest.length === 1 ? latest[0] : null;
+    // The latest event and the switcher's configuration can belong to different keys.
+    jump.hidden = CURRENT_SCOPE !== 'all' || !latest.length;
+    jump.replaceChildren();
+    jump.removeAttribute('title');
+    delete jump.dataset.target;
+    if (!jump.hidden) {
+      const label = latestItem ? codexAcctLabel(latestItem.acct) : t.multiple(latest.length);
+      const name = latestItem ? sourceName(latestItem) : `<span class="name">${label}</span>`;
+      const hint = attributionHint(latestItem?.acct, t);
+      jump.innerHTML = `<span>${t.lastCodex}</span>${latestItem?.acct.kind === 'api' ? '<span class="api-tag">API</span>' : ''}${name}<span class="attribution">${hint && latestItem.acct.kind !== 'unknown' ? `<span class="proof">${hint}</span>` : ''}<span>${relativeTime(t, latestAt)}</span></span>`;
+      jump.title = label + ' · ' + new Date(latestAt * 1000).toLocaleString(LANG);
+      jump.dataset.target = latestItem?.acct.key || 'all';
+    }
+    sec.hidden = CURRENT_SCOPE !== 'codex' || !items.length;
     if (sec.hidden) {
-      $('codexAcctChips').replaceChildren();
+      list.replaceChildren();
       return;
     }
-
     $('codexAcctLabel').textContent = t.codexAcctShare;
-    const activeBars = items.filter(x => x.amount > 0 && denom > 0).sort((a, b) => b.amount - a.amount);
-    $('codexAcctMix').innerHTML = activeBars.map(x =>
-      `<i style="flex:${x.amount} 1 0;background:${x.color}"></i>`
-    ).join('');
-
-    const allBtn = `<button type="button" class="acct-chip${CURRENT_CODEX_ACCOUNT === 'all' ? ' active' : ''}" data-account="all" aria-pressed="${CURRENT_CODEX_ACCOUNT === 'all'}">${t.codexAcctAll}</button>`;
-    const acctBtns = items.map(({ acct, color, range, amount }) => {
-      const sel = CURRENT_CODEX_ACCOUNT === acct.key;
-      const pct = denom > 0 && amount > 0 ? (100 * amount / denom) : 0;
-      const pctTxt = amount <= 0 ? '' : (pct < 0.5 ? '&lt;1%' : Math.round(pct) + '%');
-      const name = escapeHtml(codexAcctLabel(acct));
-      const tag = acct.kind === 'api' ? '<span class="acct-tag">API</span>'
-        : acct.isActive ? `<span class="acct-tag">${t.codexAcctActive}</span>` : '';
-      const q = acct.usage;
-      const qTip = q && q.fiveHourRemaining != null ? ` · 5h ${q.fiveHourRemaining}% / 7d ${q.weeklyRemaining ?? '?'}%` : '';
-      const tip = `${codexAcctLabel(acct)} · $${num(range.actualUSD).toFixed(2)} · ${fmtCompact(range.totalTokens)} Tokens · ${num(range.conversationCount)} convs${qTip}`;
-      return `<button type="button" class="acct-chip${sel ? ' active' : ''}${amount <= 0 && !sel ? ' dim' : ''}" title="${escapeHtml(tip)}" data-account="${escapeHtml(acct.key)}" aria-pressed="${sel}">` +
-        `<i style="background:${color}"></i><span>${name}</span>${tag}${pctTxt ? `<b>${pctTxt}</b>` : ''}</button>`;
+    $('codexAcctLabel').title = t.switchHelp;
+    const reset = sec.querySelector('[data-account="all"]');
+    reset.textContent = t.codexAcctAll;
+    reset.setAttribute('aria-pressed', String(CURRENT_CODEX_ACCOUNT === 'all'));
+    $('acctSource').textContent = t.acctSource;
+    $('acctWindow').textContent = t.acctWindow;
+    $('acctWindow').title = t.recentHelp;
+    $('acctShare').textContent = byTokens ? t.acctTokens : t.acctValue;
+    // Keep latest, configured and filtered sources visible even when the picker is collapsed.
+    function rank(x) {
+      if (x.at && x.at === latestAt) return 0;
+      if (x.acct.isActive) return 1;
+      if (x.selected) return 2;
+      return 3;
+    }
+    items.sort((a, b) => rank(a) - rank(b) || b.at - a.at || b.amount - a.amount);
+    const limit = Math.max(3, items.filter(x => rank(x) < 3).length);
+    const more = $('acctMore');
+    more.hidden = items.length <= limit;
+    more.setAttribute('aria-expanded', String(ACCOUNTS_EXPANDED));
+    more.textContent = ACCOUNTS_EXPANDED ? t.acctLess : t.acctMore(Math.max(0, items.length - limit));
+    const visible = ACCOUNTS_EXPANDED ? items : items.slice(0, limit);
+    const html = visible.map(item => {
+      const { acct, at, range, activity, amount, selected } = item;
+      const pct = denom > 0 ? 100 * amount / denom : 0;
+      const pctTxt = !denom ? '—' : pct > 0 && pct < 1 ? '&lt;1%' : Math.round(pct) + '%';
+      const latestTag = at && at === latestAt ? `<strong class="latest">${t.latest}</strong>` : '';
+      const switcher = acct.isActive ? `<strong class="configured">${t.codexAcctActive}</strong>` : '';
+      const proof = at && at === latestAt && acct.kind !== 'unknown' ? attributionHint(acct, t) : '';
+      const lastSeen = proof || (at ? relativeTime(t, at) : '');
+      const amount5m = Number.isFinite(activity.tokens5m) ? fmtCompact(activity.tokens5m) : '—';
+      const extra = num(range.inferredTokens) ? t.inferred(fmtCompact(range.inferredTokens)) : '';
+      const quota = quotaDetails(acct, t).join(' · ').replace(/<\/?b>/g, '');
+      const tip = [codexAcctLabel(acct), apiValue(range.actualUSD, range.steps, range.unpricedSteps),
+        fmtCompact(range.totalTokens) + ' Tokens', t.convSteps(num(range.conversationCount), num(range.steps)),
+        extra, quota && t.quota + ' · ' + quota, at && new Date(at * 1000).toLocaleString(LANG), acct.isActive && t.switchHelp].filter(Boolean).join(' · ');
+      return `<button type="button" class="acct-chip acct-row${selected ? ' active' : ''}" title="${escapeHtml(tip)}" data-account="${escapeHtml(acct.key)}" aria-pressed="${selected}">
+        <span class="identity">${sourceIcon(acct.kind)}<span class="acct-info">${sourceName(item)}
+          <span class="acct-meta">${latestTag}${switcher}<span>${lastSeen}</span></span></span></span>
+        <span class="acct-rolling${activity.tokens5m > 0 ? ' live' : ''}">${amount5m}</span>
+        <span class="acct-share">${pctTxt}<i><b style="width:${Math.min(100, pct)}%"></b></i></span>
+      </button>`;
     }).join('');
-    $('codexAcctChips').innerHTML = allBtn + acctBtns;
+    const focused = list.contains(document.activeElement) && document.activeElement.dataset.account;
+    list.innerHTML = html;
+    if (focused) [...list.children].find(el => el.dataset.account === focused)?.focus({ preventScroll: true });
   }
 
   function selectScope(sc) {
-    if (sc !== 'codex') CURRENT_CODEX_ACCOUNT = 'all';
+    if (sc !== 'codex') {
+      CURRENT_CODEX_ACCOUNT = 'all';
+      ACCOUNTS_EXPANDED = false;
+    }
     CURRENT_SCOPE = sc;
     window.scrollTo(0, 0);
     render();
@@ -1017,19 +1166,21 @@
     $('recentLabel').textContent = t.recentLabel;
     $('recentCount').textContent = t.recentCount(tokens5m.toLocaleString(LANG));
     const time = $('recentTime');
-    if (!Number.isFinite(lastAt) || lastAt <= 0 || lastAt > DATA.asOf) {
-      time.textContent = t.noActivity;
-      time.title = '';
-      return;
-    }
-    // Keep the relative time aligned with the same snapshot as the rolling total.
-    const age = DATA.asOf - lastAt;
+    time.textContent = validEventTime(lastAt) ? t.recentTime(relativeTime(t, lastAt)) : t.noActivity;
+    time.title = validEventTime(lastAt) ? new Date(lastAt * 1000).toLocaleString(LANG) : '';
+  }
+
+  function validEventTime(at) {
+    return Number.isFinite(DATA.asOf) && Number.isFinite(at) && at > 0 && at <= DATA.asOf;
+  }
+
+  function relativeTime(t, at) {
+    // Align all relative labels with the snapshot used for the five-minute total.
+    const age = DATA.asOf - at;
     const [unit, seconds] = age < 60 ? ['second', 1] : age < 3600 ? ['minute', 60]
       : age < 86400 ? ['hour', 3600] : ['day', 86400];
-    const ago = age < 5 ? t.justNow
+    return age < 5 ? t.justNow
       : new Intl.RelativeTimeFormat(LANG, { style: 'short' }).format(-Math.floor(age / seconds), unit);
-    time.textContent = t.recentTime(ago);
-    time.title = new Date(lastAt * 1000).toLocaleString(LANG);
   }
 
   function render() {
@@ -1053,11 +1204,18 @@
 
     const steps = num(s.steps), unpriced = num(s.unpricedSteps);
     const noQuotes = steps > 0 && unpriced === steps;
-    $('heroLabel').textContent = t.heroTitle(rgLabel);
+    $('heroLabel').textContent = t.heroTitle;
+    $('tokensLabel').textContent = t.tokensLabel(rgLabel);
+    $('scopeCaption').textContent = activeCodexAcct ? codexAcctLabel(activeCodexAcct) : CURRENT_SCOPE === 'codex' ? t.codexAcctAll : '';
+    $('scopeCaption').title = $('scopeCaption').textContent;
+    $('appDistribution').hidden = CURRENT_SCOPE === 'codex';
+    const usd = num(s.actualUSD);
+    $('heroUSD').classList.toggle('wide', usd >= 1e5 && usd < 1e6);
+    $('heroUSD').classList.toggle('extra-wide', usd >= 1e6);
     if (noQuotes) {
       $('heroUSD').innerHTML = '<span class="int">—</span>';
     } else {
-      const [i, d] = num(s.actualUSD).toFixed(2).split('.');
+      const [i, d] = usd.toFixed(2).split('.');
       $('heroUSD').innerHTML = `<span class="cur">$</span><span class="int">${Number(i).toLocaleString('en-US')}</span><span class="dec">.${d}</span>`;
     }
 
@@ -1073,10 +1231,13 @@
       cacheFacts.push(`<span title="${t.hitHelp}">${t.cacheHit(Math.round(cr / inputTotal * 100))}</span>`);
     }
     $('cacheFacts').innerHTML = cacheFacts.join('');
-    const facts = [];
-    facts.push(`<span title="${unpriced ? escapeHtml(t.xaiHelp) : ''}">${noQuotes ? t.unpriced(unpriced) : t.uncachedPrice(num(s.uncachedUSD).toFixed(2)) + (unpriced ? ' · ' + t.unpriced(unpriced) : '')}</span>`);
-    facts.push(`<span>${CURRENT_SCOPE === 'xai' ? t.xaiRecords(steps) : t.convSteps(num(s.conversationCount), steps)}</span>`);
-    $('heroFacts').innerHTML = facts.join('');
+    $('heroTokens').innerHTML = fmtCompact(total).replace(/([KMB])$/, '<span class="unit">$1</span>');
+    $('heroTokens').title = total.toLocaleString(LANG);
+    $('heroFacts').textContent = CURRENT_SCOPE === 'xai' ? t.xaiRecords(steps) : t.convSteps(num(s.conversationCount), steps);
+    const price = $('priceNote');
+    price.hidden = !(unpriced || num(s.uncachedUSD) > 0);
+    price.textContent = noQuotes ? t.unpriced(unpriced) : t.uncachedPrice(num(s.uncachedUSD).toFixed(2)) + (unpriced ? ' · ' + t.unpriced(unpriced) : '');
+    price.title = unpriced ? t.xaiHelp : t.pricingHint;
 
     const parts = [['c-uncached', inT, t.lblUncached], ['c-cached', cr, splitCache ? t.lblRead : t.ttCached]];
     if (splitCache) parts.push(['c-write', cw, t.lblWrite]);
@@ -1096,10 +1257,26 @@
     estimate.hidden = !(num(s.estimatedTokens) > 0);
     if (!estimate.hidden) estimate.textContent = t.codexEstimateNote(fmtCompact(s.estimatedTokens));
 
+    const inferred = $('codexInferredNote');
+    inferred.hidden = !(num(s.inferredTokens) > 0);
+    inferred.textContent = inferred.hidden ? '' : t.inferredHelp(fmtCompact(s.inferredTokens));
+    $('usageBasis').hidden = inferred.hidden && estimate.hidden && note.hidden && price.hidden;
+    $('basisLabel').textContent = [t.basisLabel, !inferred.hidden && t.inferred(fmtCompact(s.inferredTokens))].filter(Boolean).join(' · ');
+
     renderChart();
     renderMiddle(t, s, scObj, scLabel);
     renderModels(t, s, scLabel, rgLabel);
-    $('footerInfo').textContent = t.footerSummary(num(DATA.totalConversations), DATA.countsByApp || {});
+    const counts = DATA.countsByApp || {};
+    const breakdown = SCOPES.slice(1).filter(key => num(counts[key]) > 0).map(key =>
+      t.scopeTabs[key] + '\u00a0' + (key === 'xai' ? t.xaiRecords(num(counts[key])) : num(counts[key])));
+    $('footerInfo').textContent = [t.footerSummary(num(DATA.totalConversations)), ...breakdown].join(' · ');
+  }
+
+  function quotaDetails(acct, t) {
+    const q = acct?.usage;
+    if (!q) return [];
+    return [q.fiveHourRemaining != null && t.codexQuota5h(num(q.fiveHourRemaining)),
+      q.weeklyRemaining != null && t.codexQuotaWeek(num(q.weeklyRemaining))].filter(Boolean);
   }
 
   function renderMiddle(t, s, scObj, scLabel) {
@@ -1136,12 +1313,12 @@
       const done = ratio >= 1;
       const pct = done ? Math.round(ratio * 100) : Math.floor(ratio * 100);
       const footTxt = codexPlan
-        ? t.codexAcctSubFoot(monthUSD.toFixed(2), subUSD.toFixed(2))
+        ? t.codexAcctSubFoot
         : done ? t.subFootDone((monthUSD - subUSD).toFixed(2))
         : t.subFootLeft(Math.max(0, subUSD - monthUSD).toFixed(2), subUSD.toFixed(2));
-      const q = activeAcct && activeAcct.usage;
-      const quotaHtml = q && (q.fiveHourRemaining != null || q.weeklyRemaining != null)
-        ? `<div class="acct-quota">${q.fiveHourRemaining != null ? `<span>${t.codexQuota5h(num(q.fiveHourRemaining))}</span>` : ''}${q.weeklyRemaining != null ? `<span>${t.codexQuotaWeek(num(q.weeklyRemaining))}</span>` : ''}</div>`
+      const quota = quotaDetails(activeAcct, t);
+      const quotaHtml = quota.length
+        ? `<div class="acct-quota"><strong>${t.quota}</strong>${quota.map(part => `<span>${part}</span>`).join('')}</div>`
         : '';
       mid.innerHTML = `<div class="ctx-top">
           <div style="min-width:0"><div class="p-title">${t.subTitle(escapeHtml(planName), subUSD.toFixed(2))}</div>
@@ -1168,7 +1345,11 @@
     if (low.includes('gpt') || low.includes('codex') || /\bo\d/.test(low)) return APP_COLORS.codex;
     if (low.includes('deepseek')) return APP_COLORS.dsh;
     if (low.includes('grok') || low.includes('xai')) return APP_COLORS.xai;
-    if (low.includes('gemini')) return CURRENT_SCOPE === 'gemini' ? APP_COLORS.gemini : APP_COLORS.agy;
+    if (low.includes('gemini')) {
+      if (CURRENT_SCOPE !== 'all') return APP_COLORS[CURRENT_SCOPE];
+      const inApp = key => DATA.scopes[key]?.ranges?.[CURRENT_RANGE]?.models?.some(m => m.name === name);
+      return inApp('gemini') ? (inApp('agy') ? APP_COLORS.all : APP_COLORS.gemini) : APP_COLORS.agy;
+    }
     return APP_COLORS.all;
   }
 
@@ -1353,6 +1534,15 @@
   applyStaticTranslations();
   rebuildGranPills();
   $('modelList').addEventListener('scroll', updateModelFade);
+  $('latestCodex').addEventListener('click', () => {
+    CURRENT_CODEX_ACCOUNT = $('latestCodex').dataset.target || 'all';
+    selectScope('codex');
+  });
+  $('acctMore').addEventListener('click', () => {
+    ACCOUNTS_EXPANDED = !ACCOUNTS_EXPANDED;
+    $('codexAcctChips').scrollTop = 0;
+    renderCodexAccounts();
+  });
   $('codexAcctChips').addEventListener('click', event => {
     const button = event.target.closest('button[data-account]');
     if (button) selectCodexAccount(button.dataset.account);

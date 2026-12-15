@@ -33,7 +33,7 @@ if (Test-Path (Join-Path $ProgDir "desktop_app.py")) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $ProgDir "assets") | Out-Null
-$Files = @("compat.py", "discovery.py", "gemini_usage.py", "engine.py", "win_tray.py", "desktop_app.py", "windows_app.py", "dashboard.html", "pricing.default.json", "LICENSE")
+$Files = @("compat.py", "discovery.py", "gemini_usage.py", "codex_attribution.py", "engine.py", "win_tray.py", "desktop_app.py", "windows_app.py", "dashboard.html", "pricing.default.json", "LICENSE")
 foreach ($f in $Files) {
     Copy-Item -Force (Join-Path $RepoRoot $f) (Join-Path $ProgDir $f)
 }

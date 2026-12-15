@@ -32,7 +32,7 @@ const empty = scope(0, null, {
   steps: 0, models: [], inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
   outputTokens: 0, actualUSD: 0, uncachedUSD: 0, totalTokens: 0, conversationCount: 0,
 });
-const summary = { estimatedTokens: 301, profileDays: 1, profileTokens: 399, profileUSD: 0.25 };
+const summary = { inferredTokens: 99, estimatedTokens: 301, profileDays: 1, profileTokens: 399, profileUSD: 0.25 };
 const data = {
   asOf, updatedAt: '18:57:47', totalConversations: 4, codexSubscriptionMonthlyUSD: 20, countsByApp: { codex: 3, claude: 1 },
   scopes: {
@@ -41,13 +41,15 @@ const data = {
   },
   detectedSources: [{ client: 'codex', kind: 'account', accountSuffix: '1234abcd', status: 'detected' }],
   codexAccounts: [
-    { key: 'acct:1', kind: 'account', label: 'ExampleAlias'.repeat(10), email: 'example@example.test', isActive: true },
-    { key: 'api:2', kind: 'api', label: 'LOCAL' },
+    { key: 'acct:1', kind: 'account', label: 'ExampleAlias'.repeat(10), email: 'example@example.test', isActive: true, usage: { fiveHourRemaining: 20, weeklyRemaining: 35 } },
+    { key: 'api:2', kind: 'api', label: 'Acme Labs', apiProvider: 'acme' },
+    { key: 'api:3', kind: 'api', label: 'Acme Labs', apiProvider: 'acme', lastAttribution: 'switch' },
     { key: 'profile', kind: 'profile', label: '官网补录', labelEn: 'OpenAI Profile' },
     { key: 'unknown', kind: 'unknown', label: '未归属', labelEn: 'Unattributed' },
   ],
   codexAccountScopes: {
-    'acct:1': scope(248, 172, { actualUSD: 0.6 }),
+    'acct:1': scope(149, 213, { actualUSD: 0.3 }),
+    'api:3': scope(99, 172, { actualUSD: 0.3, inferredTokens: 99 }),
     'api:2': scope(0, 3 * 86400, { actualUSD: 0.15 }),
     profile: scope(0, null, { ...summary, estimatedTokens: 0, totalTokens: 399, actualUSD: 0.25 }),
     unknown: scope(0, null, {
@@ -81,7 +83,7 @@ async function check(browser, lang, colorScheme, width, bridge) {
   const visible = id => page.locator('#' + id).isVisible();
   const layout = async () => {
     const overflow = await page.evaluate(() =>
-      [...document.querySelectorAll('html,.stat .k,.stat .v,.recent span,#recentTime,.acct-chip')]
+      [...document.querySelectorAll('html,.stat .k,.stat .v,.recent span,#recentTime,.acct-chip,.amount,.jump,.acct-meta')]
         .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
         .map(el => [el.className, el.clientWidth, el.scrollWidth]));
     assert.deepEqual(overflow, [], lang + ' ' + width);
@@ -94,20 +96,65 @@ async function check(browser, lang, colorScheme, width, bridge) {
     ? /近 5 分钟.*最近记录.*分时图.*官网补录.*数据库汇总.*估算/
     : /5-minute total.*last logged event.*intraday charts.*profile imports.*database totals.*estimated event times/);
   assert.match(await text('cacheFacts'), /60%/);
+  assert.equal(await visible('latestCodex'), true);
+  assert.match(await text('latestCodex'), /Acme Labs\s*· 2/);
+  assert.match(await text('latestCodex'), lang === 'zh' ? /切换推定/ : /Via switch/);
+  assert.match(await text('basisLabel'), /99/);
+  await page.click('#basisLabel');
+  assert.match(await text('codexInferredNote'), lang === 'zh' ? /99.*切换.*会话.*额度/ : /99.*switch.*session.*quota/);
+  assert.match(await text('footerInfo'), /Claude\s1.*Codex\s3/);
+  assert.doesNotMatch(await text('footerInfo'), /Gemini|DeepSeek|Antigravity/);
   assert.match(await text('codexEstimateNote'), lang === 'zh' ? /301.*近 5 分钟.*图表/ : /301.*5 minutes.*charts/);
   assert.match(await text('codexProfileNote'), /OpenAI.*399/);
   await page.click('.token-details summary');
   assert.deepEqual(await page.locator('.stat .v').allTextContents(), ['200', '600', '200', '100']);
   assert.equal(await text('mixTotal'), '1.1K');
   await layout();
+  await page.click('#basisLabel');
+  await page.click('.token-details summary');
   if (process.env.SCREENSHOTS) await page.screenshot({
     path: path.join(process.env.SCREENSHOTS, lang + '-' + colorScheme + '-' + width + '.png'), fullPage: true,
   });
 
-  await page.selectOption('#scopeSelect', 'codex');
+  await page.click('#latestCodex');
+  assert.equal(await page.inputValue('#scopeSelect'), 'codex');
+  assert.equal(await page.locator('[data-account="api:3"]').getAttribute('aria-pressed'), 'true');
+  assert.match(await text('scopeCaption'), /Acme Labs · 2/);
+  assert.match(await text('modelTitle'), /Acme Labs · 2/);
+  assert.match(await text('recentCount'), /^99 /);
+  const changed = structuredClone(data);
+  // New engine snapshots already include stable suffixes for dashboard and HTML.
+  changed.codexAccounts[1].label = 'Acme Labs · 1';
+  changed.codexAccounts[2].label = 'Acme Labs · 2';
+  changed.codexAccounts.reverse();
+  changed.codexAccountScopes['acct:1'].activity.lastAt = asOf;
+  changed.codexAccounts.find(acct => acct.key === 'acct:1').lastAttribution = 'quota';
+  await update(changed);
+  assert.equal(await text('scopeCaption'), 'Acme Labs · 2');
+  assert.equal(await page.locator('[data-account="api:3"] .name').textContent(), 'Acme Labs · 2');
+  assert.match(await text('recentCount'), /^99 /);
+  assert.match(await page.locator('[data-account="acct:1"]').innerText(), lang === 'zh' ? /额度推定/ : /Via quota/);
+  assert.equal(await page.locator('[data-account="api:3"]').getAttribute('aria-pressed'), 'true');
+  await layout();
+  await update(data);
+  assert.equal(await page.locator('.latest').count(), 1);
+  assert.equal(await page.locator('[data-account="acct:1"] .configured').count(), 1);
+  assert.equal(await page.locator('[data-account="api:3"] .latest').count(), 1);
+  assert.equal(await page.locator('[data-account="api:3"] .configured').count(), 0);
+  await page.click('[data-account="all"]');
   assert.match(await text('recentCount'), /^248 /);
   assert.match(await text('recentTime'), /2/);
+  const snapshot = async suffix => {
+    if (process.env.SCREENSHOTS) await page.screenshot({
+      path: path.join(process.env.SCREENSHOTS, [lang, colorScheme, width, suffix].join('-') + '.png'), fullPage: true,
+    });
+  };
+  await snapshot('codex');
+  await page.click('#acctMore');
+  assert.equal(await page.locator('.acct-chip').count(), 5);
   await page.click('[data-account="acct:1"]');
+  assert.match(await text('recentCount'), /^149 /);
+  assert.match(await text('middleCard'), lang === 'zh' ? /缓存额度.*20%.*35%/s : /Cached quota.*20%.*35%/s);
   assert.doesNotMatch(await page.locator('#codexAcctChips').innerHTML(), /example@example/);
   assert.equal(await visible('codexEstimateNote'), false);
   assert.equal(await visible('codexProfileNote'), false);
@@ -117,6 +164,7 @@ async function check(browser, lang, colorScheme, width, bridge) {
   assert.match(await text('recentTime'), /3/);
   assert.equal(await page.locator('.has-usage').count(), 0);
   await page.click('[data-account="unknown"]');
+  await page.click('#basisLabel');
   assert.equal(await visible('codexEstimateNote'), true);
   assert.equal(await text('mixTotal'), '1');
   assert.match(await text('recentCount'), /^0 /);
@@ -146,6 +194,32 @@ async function check(browser, lang, colorScheme, width, bridge) {
   assert.equal(await page.locator('#sourceList li').count(), 0);
 
   await page.selectOption('#scopeSelect', 'all');
+  const tie = structuredClone(data);
+  tie.codexAccountScopes['api:2'].activity.lastAt = asOf - 172;
+  tie.codexAccountScopes['acct:1'].activity.lastAt = asOf + 1;
+  tie.scopes.all.ranges.month.actualUSD = 12345678.99;
+  tie.scopes.all.activity.tokens5m = 987654321;
+  await update(tie);
+  assert.match(await text('latestCodex'), lang === 'zh' ? /2 个来源/ : /2 sources/);
+  await layout();
+  await page.click('#latestCodex');
+  assert.equal(await page.locator('[data-account="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.latest').count(), 2);
+  await page.selectOption('#scopeSelect', 'all');
+  const unresolved = structuredClone(data);
+  Object.assign(unresolved.codexAccounts[2], {
+    label: 'Acme Labs · 配置未确认', labelEn: 'Acme Labs · Unconfirmed profile',
+    unresolved: true, lastAttribution: 'unresolved',
+  });
+  await update(unresolved);
+  assert.match(await page.locator('#latestCodex').textContent(), lang === 'zh'
+    ? /Acme Labs · 配置未确认.*待确认/s : /Acme Labs · Unconfirmed profile.*Unconfirmed/s);
+  assert.doesNotMatch(await text('latestCodex'), lang === 'zh' ? /切换推定/ : /Via switch/);
+  await layout();
+  unresolved.codexAccountScopes.unknown.activity.lastAt = asOf;
+  await update(unresolved);
+  assert.match(await text('latestCodex'), lang === 'zh' ? /待确认/ : /Unconfirmed/);
+  assert.equal(await page.locator('#latestCodex').getAttribute('data-target'), 'unknown');
   await page.click('#langBtn');
   assert.match(await text('recentLabel'), lang === 'en' ? /近 5 分钟/ : /5 min/);
   const refreshed = structuredClone(data);
@@ -161,6 +235,7 @@ async function check(browser, lang, colorScheme, width, bridge) {
   delete refreshed.scopes.all.ranges.month.cacheWriteTokens;
   await update(refreshed);
   assert.equal(await visible('recentActivity'), false);
+  assert.equal(await visible('latestCodex'), false);
   assert.equal(await page.locator('.stat').count(), 3);
   assert.doesNotMatch(await text('cacheFacts'), /Cache hit|缓存命中/);
   assert.doesNotMatch(await page.locator('body').innerText(), /undefined/);
@@ -174,7 +249,7 @@ async function check(browser, lang, colorScheme, width, bridge) {
   try {
     for (const config of [
       ['zh', 'dark', 428, true], ['en', 'light', 320, false], ['en', 'dark', 375, true],
-      ['zh', 'light', 320, true], ['en', 'dark', 640, false],
+      ['zh', 'light', 428, true], ['zh', 'light', 320, true], ['en', 'dark', 640, false],
     ]) await check(browser, ...config);
   } finally {
     await browser.close();

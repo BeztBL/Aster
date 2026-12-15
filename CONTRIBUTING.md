@@ -4,8 +4,8 @@ Thank you for your interest in contributing to **AI Usage Hub**!
 
 ## Development Principles
 
-1. **Zero Mandatory Pip Dependencies**: Core parsing (`engine.py`, `discovery.py`, `gemini_usage.py`, `compat.py`) and desktop hosts (`desktop_app.py`, `win_tray.py`) must run on standard Python **3.9+** using only the Python standard library.
-2. **Strict Local Privacy**: Never transmit user prompts, file paths, account IDs, or credentials over the network. The only outbound request permitted is fetching the public OpenRouter model catalog (`https://openrouter.ai/api/v1/models`), which must be skipped when `AI_USAGE_HUB_OFFLINE=1`.
+1. **Zero mandatory pip dependencies** — Core parsing (`engine.py`, `discovery.py`, `gemini_usage.py`, `codex_attribution.py`, `compat.py`) and desktop hosts (`desktop_app.py`, `win_tray.py`) must run on standard Python **3.9+** using only the Python standard library.
+2. **Strict local privacy** — Never transmit user prompts, file paths, account IDs, or credentials over the network. Limit outbound requests to public OpenRouter model and media pricing catalogs. Skip all price downloads when `AI_USAGE_HUB_OFFLINE=1`. Keep Switcher API keys out of attribution logic and use synthetic identifiers and timestamps in fixtures.
 3. **Cross-Platform Parity**: File locking, atomic writes, and path discovery should work across **macOS**, **Windows**, and **Linux** via `compat.py` and `discovery.py`.
 
 ## Running Tests
