@@ -243,6 +243,12 @@ class ExplorerTests(unittest.TestCase):
                 command = [sys.executable, "-I", "-B", str(ROOT / "engine.py"), *args]
                 return json.loads(subprocess.check_output(command, env=env, cwd=td))
 
+            # Reproduce a Western Windows pipe on every platform.
+            legacy = ("import runpy,sys; sys.stdout.reconfigure(encoding='cp1252'); "
+                      "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')")
+            raw = subprocess.check_output([sys.executable, "-I", "-B", "-c", legacy,
+                                           str(ROOT / "engine.py"), "--cli"], env=env, cwd=td)
+            self.assertIn("全平台总计", raw.decode("utf-8"))
             self.assertNotIn("explorer", run())
             self.assertEqual(run("--explorer")["explorer"]["rows"], [])
             ledger = {"version": 2, "conversations": {"agy:private-id": {"steps": [self.step(0, t=1700000000.125)]}}}

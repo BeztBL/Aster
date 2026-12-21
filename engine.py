@@ -2766,6 +2766,10 @@ def write_html_report(payload):
 
 
 if __name__ == "__main__":
+    # Windows may use a legacy code page when stdout is redirected to a pipe.
+    # JSON, report paths and bilingual CLI output must reach callers as UTF-8.
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) > 1 and sys.argv[1] == "--import-xai-csv":
         try:
             if len(sys.argv) != 3:
