@@ -10,6 +10,7 @@
   const DESKTOP = !PREVIEW && location.protocol === 'http:' && !window.webkit?.messageHandlers?.bridge;
   const COMPACT = PREVIEW || (window.AUH_COMPACT ?? DESKTOP);
   if (DESKTOP) document.write('<script src="desktop_bridge.js"><\/script>');
+  if (window.ASTER_ACCOUNTS === true && !PREVIEW) document.write('<script src="accounts.js"><\/script>');
   if (COMPACT) {
     document.documentElement.classList.add('compact');
     if (PREVIEW) document.documentElement.classList.add('preview');
@@ -807,6 +808,17 @@
     }
   };
 
+  if (window.AsterControls) {
+    Object.assign(I18N.zh, {
+      appTitle: 'Aster', actQuit: '退出 Aster', codexAcctActive: '当前账号', quota: '缓存额度',
+      switchHelp: '点选来源只筛选历史用量。切换账号请使用顶部的 Codex 账号栏。'
+    });
+    Object.assign(I18N.en, {
+      appTitle: 'Aster', actQuit: 'Quit Aster', codexAcctActive: 'Active', quota: 'Cached quota',
+      switchHelp: 'Select a source to filter usage. Use the Codex account control above to switch accounts.'
+    });
+    window.AsterControls.attach(document.querySelector('.top'));
+  }
   const $ = id => document.getElementById(id);
   const num = v => +v || 0;
   function T() { return I18N[LANG] || I18N.zh; }
@@ -965,6 +977,7 @@
   function applyStaticTranslations() {
     const t = T();
     document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+    window.AsterControls?.update(DATA?.privacyMode);
     $('refreshBtn').title = t.refresh;
     $('gearBtn').title = t.settingsTitle;
     $('viewTrend').title = t.trend;

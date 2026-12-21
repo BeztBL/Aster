@@ -5,7 +5,7 @@ Thank you for your interest in contributing to **AI Usage Hub**!
 ## Development Principles
 
 1. **Zero mandatory pip dependencies** — Core parsing (`engine.py`, `discovery.py`, `gemini_usage.py`, `codex_attribution.py`, `compat.py`) and desktop hosts (`desktop_app.py`, `win_tray.py`) must run on standard Python **3.9+** using only the Python standard library.
-2. **Strict local privacy** — Never transmit user prompts, file paths, account IDs, or credentials over the network. Limit outbound requests to public OpenRouter model and media pricing catalogs. Skip all price downloads when `AI_USAGE_HUB_OFFLINE=1`. Keep Switcher API keys out of attribution logic and use synthetic identifiers and timestamps in fixtures.
+2. **Local usage processing** — The dashboard and usage engine must never upload user prompts, file paths, account IDs or credentials. Limit their outbound requests to public OpenRouter model and media pricing catalogs. Skip all price downloads when `AI_USAGE_HUB_OFFLINE=1`. Keep Switcher API keys out of attribution logic and use synthetic identifiers and timestamps in fixtures.
 3. **Cross-Platform Parity**: File locking, atomic writes, and path discovery should work across **macOS**, **Windows**, and **Linux** via `compat.py` and `discovery.py`.
 
 ## Running Tests
@@ -20,6 +20,19 @@ On macOS, also verify the Universal Cocoa menu bar build:
 
 ```bash
 zsh build.sh
+```
+
+## Aster account changes
+
+Keep credentials in the native account layer. Use synthetic accounts for testing and keep keys out of WebKit payloads, logs, fixtures and exports. See [SECURITY.md](SECURITY.md#aster-on-macos) for the account manager's network behavior.
+
+On macOS 14+, build the optional app before running its UI checks. The custom API test uses the installed Codex CLI with a temporary home and networking disabled.
+
+```sh
+zsh build.sh --aster
+zsh tests/macos/run-account-smoke.sh
+zsh tests/macos/run-custom-api-smoke.sh
+zsh tests/macos/run-account-ui.sh
 ```
 
 ## Adding a New AI Tool Parser

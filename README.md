@@ -10,6 +10,30 @@
 
 ---
 
+## Aster 1.8.3 · macOS 14+ / 账号管理版
+
+**Aster** adds Codex account switching to the dashboard. The v1.7.0 downloads above provide the standard usage dashboard on all three platforms. To build Aster for your Mac, use the latest source with Xcode Command Line Tools, Swift and Python 3.9+. Account management uses Codex Desktop and the Codex CLI.
+
+**Aster** 在看板里集成了 Codex 账号切换。上方 v1.7.0 下载链接提供三端标准看板。要使用账号管理版，请在 Mac 上安装 Xcode 命令行工具、Swift 和 Python 3.9+，并准备好 Codex 桌面端和 CLI。
+
+Quit AI Usage Hub first. Both apps share the same local data directory. Run these commands from the repository root.
+
+请先退出 AI Usage Hub，两款应用共用本地数据目录。在仓库根目录运行以下命令。
+
+```sh
+zsh build.sh --aster
+open dist/Aster.app
+```
+
+- **Manage accounts → Add account → Custom API → Set up**. Enter a Responses API compatible Base URL and API key. Use HTTPS, or HTTP for a loopback address. The name and model are optional. Changing the address requires entering the key again.
+  - 在「管理账号 → 添加账号 → 自定义 API → 配置」中填写兼容 Responses API 的服务地址和密钥。地址使用 HTTPS，本机回环地址也可用 HTTP。名称和模型选填，修改地址后需重新输入密钥。
+- **Switching accounts** restarts Codex Desktop. Finish active tasks and check the destination before confirming. Selecting a usage filter only changes the dashboard.
+  - **切换账号**会重启 Codex 桌面端。请先完成进行中的任务，确认目标账号或服务地址后再切换。点选用量筛选项只会改变看板显示。
+
+Aster can import existing Codex Account Switcher profiles. Read the [credential and network details](SECURITY.md#aster-on-macos) and [original MIT license](Sources/Accounts/LICENSE.txt).
+
+Aster 支持迁移已有的 Codex Account Switcher 配置。请参阅[凭据存储与联网说明](SECURITY.md#aster-on-macos)和[原项目 MIT 许可](Sources/Accounts/LICENSE.txt)。
+
 ## What's new in v1.7.0 / 版本更新
 
 **Open the full dashboard from the compact window.** Keep your current platform, account and time range while you explore model usage, session activity and attribution evidence. Select **Customize → Popover** to preview glass transparency (0–100%, default 92%), choose visible platforms and sections, and set a start date for Total. **Subscriptions** supports monthly overrides for each platform.
@@ -22,12 +46,12 @@ macOS 使用系统背景模糊，Windows 和 Linux 透出应用内背景。上�
 
 ### Reading the Codex dashboard / 如何看懂 Codex 用量归属
 
-- **Switcher selection / 切换器选中** — The configuration currently selected in Codex Account Switcher. **Last logged / 最近计入** marks the source of the latest timestamped token event. Selecting a row filters the dashboard without changing your configuration.
+- **Switcher selection / 切换器选中** — The configuration selected in Aster or Codex Account Switcher. **Last logged / 最近计入** marks the source of the latest timestamped token event. Selecting a row filters the dashboard without changing your configuration.
   - “切换器选中”显示当前配置，“最近计入”标记最近一条带时间的 Token 记录所对应的来源。两者可以不同。点击来源只筛选用量，不会切换账号。
 - **Subscriptions / 订阅账号** — An explicit account ID on the event takes priority. For timed events without an ID, the app looks for a unique match to a five-hour or weekly quota reset, then a known successful switch. With only session evidence, it marks the attribution as inferred. Conflicting quota matches or insufficient evidence leave the event unattributed.
   - 优先采用事件明示的账号 ID。若缺少 ID 且事件时间明确，先匹配 5 小时或每周额度的重置时刻，再参考已知的成功切换时刻。只有会话线索时标记为“会话推定”。额度匹配指向多个账号或证据不足时，保留为“未归属”。
-- **API profiles / API 配置** — If a provider has one or more Switcher profiles and no reliable switch interval identifies the profile, the event stays under that provider with its profile unconfirmed. Only explicitly timed events in the default `~/.codex` directory use switch times for inference.
-  - 若服务商在切换器中有一份或多份 API 配置，且无法根据可靠的切换时段确定具体配置，仍按服务商汇总，并标记“配置待确认”。只有默认 `~/.codex` 目录中时间明确的事件参与切换时间推定。
+- **API profiles / API 配置** — A unique Aster provider ID identifies a custom profile even when the event has no timestamp. For shared providers, the profile stays unconfirmed unless a reliable switch interval identifies it. Only explicitly timed events in the default `~/.codex` directory use switch times for inference.
+  - Aster 的自定义配置有独立的服务商标识，即便事件缺少时间也可据此归属。共用服务商标识时，若无法根据可靠的切换时段确定具体配置，仍按服务商汇总并标记“配置待确认”。只有默认 `~/.codex` 目录中时间明确的事件参与切换时间推定。
 
 Expand **Usage details** to see how many tokens relied on inference. Switcher metadata is optional. Local records may miss earlier switches and cannot verify live request routing. Dollar values estimate equivalent API costs. Check provider statements for actual charges.
 

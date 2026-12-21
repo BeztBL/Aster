@@ -640,6 +640,11 @@ def codex_attribution_label(key):
 
 
 def _codex_switcher_dirs():
+    # A migrated registry is authoritative. Never merge stale copies of profile
+    # IDs or switch timestamps from an older installation into current metadata.
+    integrated = os.path.join(BASE_DIR, "Accounts")
+    if os.path.isfile(os.path.join(integrated, "accounts.json")):
+        return [integrated]
     candidates = [
         os.path.join(HOME, "Library", "Application Support", "Codex Account Switcher"),
         *(os.path.join(os.environ[name], "Codex Account Switcher")
@@ -647,6 +652,18 @@ def _codex_switcher_dirs():
         os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "Codex Account Switcher"),
     ]
     return [p for p in candidates if p and os.path.isdir(p)]
+
+
+def _aster_api_label(note, pid):
+    """Only publish a short alias. Endpoint, model and credential fields stay native."""
+    note = note.strip() if isinstance(note, str) else ""
+    if (not 1 <= len(note) <= 26 or pid.lower() in note.lower()
+            or not all(c.isalnum() or c in " ._·()（）+-" for c in note)
+            or re.search(r"sk-|gh[opsu]_|github_pat_|eyJ|token|secret|password|bearer|api[ _-]?key|"
+                         r"[a-z0-9_-]{16}|\d{8}|\w\.[a-z]{2,}\b|(?:\d{1,3}\.){3}\d{1,3}", note, re.I)
+            or codex_account_id(note)):
+        return "Custom API"
+    return note
 
 
 def load_codex_switcher_metadata():
@@ -690,9 +707,20 @@ def load_codex_switcher_metadata():
                     continue
                 pid = row.get("id") if isinstance(row.get("id"), str) else ""
                 aid = codex_account_id(row.get("accountID"))
-                api_p = provider_id(row.get("apiProvider"))
+                provider = row.get("apiProvider")
+                api_p = provider_id(provider)
                 timing = {"_created": _event_time(row.get("createdAt")),
                           "_used": _event_time(row.get("lastUsedAt"))}
+                # Each custom Aster profile has its own model_provider. Use the
+                # same opaque provider alias as the ledger, never the raw UUID.
+                if pid and isinstance(provider, str) and re.fullmatch(r"aster-[0-9a-f]{32}", provider):
+                    key = api_profile_key(api_p, pid)
+                    meta_by_key[key] = {
+                        **timing, "key": key, "label": _aster_api_label(row.get("note"), pid),
+                        "kind": "api", "apiProvider": api_p, "isActive": pid == active_pid,
+                        "_dedicatedProvider": True,
+                    }
+                    continue
                 disp = str(row.get("displayName") or "").strip()
                 masked = mask_email(row.get("email") or "")
                 if "@" in disp:

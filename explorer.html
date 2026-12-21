@@ -6,6 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'self' file: 'unsafe-inline'; script-src 'self' file: 'unsafe-inline'; frame-src 'self' file:; img-src 'self' file: data:">
 <title>AI Usage Hub</title>
 <script>
+if (window.ASTER_ACCOUNTS === true && window.parent === window)
+  document.write('<script src="accounts.js"><\/script>');
 if (location.protocol === 'http:' && !window.webkit?.messageHandlers?.bridge)
   document.write('<script src="desktop_bridge.js"><\/script>');
 </script>
@@ -288,6 +290,8 @@ option{background:var(--panel)}
 'use strict';
 const $=id=>document.getElementById(id), P=window.AUHPrefs, DAY=86400;
 const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const brand=window.AsterControls?'Aster':'AI Usage Hub';
+$('loadText').textContent=brand;
 $('loading').querySelector('b').innerHTML=P.mark();
 let data, E, offset, today, month, lang='zh', rawPrefs=window.AUH_PREFS||{}, prefs=P.normalize(rawPrefs);
 let style, dock, occluded, barScope, result, selectedRows=[], plotInfo, toastTimer, selectedMonth, previewHeight=580;
@@ -352,13 +356,14 @@ const rangeLabels=()=>[['today',t('今日','Today')],['24h',t('24 小时','24h')
 const grains={today:['today_5m','today_15m','today_1h'],'24h':['h24_15m','h24_1h'],'7d':['d7_6h','d7_1d'],month:['month_1d'],all:['all_1d','all_30d'],custom:['custom_1d','custom_7d','custom_30d']};
 function rail(){
   const action=(k,name)=>`<button data-section="${k}" class="${state.section===k?'on':''}">${ic(k)}${name}</button>`;
-  $('rail').innerHTML=`<div class="brand"><b>${P.mark()}</b> AI Usage Hub</div>
+  $('rail').innerHTML=`<div class="brand"><b>${P.mark()}</b> ${brand}</div>
     ${action('overview',t('用量概览','Overview'))}${action('activity',t('使用明细','Activity'))}
     <div class="overline">${t('平台筛选','Platforms')}</div>
     ${['all',...P.apps].map(k=>`<button data-scope="${k}" class="scope ${state.scope===k&&state.section!=='settings'?'on':''}">${logo(k)}${appName(k)}</button>`).join('')}
     <div class="spacer"></div>${action('settings',t('个性化','Preferences'))}
     <button data-do="openReport">${ic('external')}${t('完整账本','Full ledger')}</button>
     <div class="time"><span>${t('更新于','Updated')} <span id="stamp">${esc(data.updatedAt)}</span></span></div>`;
+  window.AsterControls?.attach($('rail').querySelector('.brand'));
 }
 
 
@@ -901,7 +906,7 @@ function systemSettings(){
       ${line(t('语言','Language'),pick('lang',[['zh','简体中文'],['en','English']],lang,t('语言','Language')))}
       ${toggleRow('launchAtLogin',t('登录时启动','Open at login'),'power',data.launchAtLogin)}
       ${desktop?'':toggleRow('showInDock',t('在 Dock 中显示','Show in Dock'),'overview',dock)}
-      ${action('quit',t('退出 AI Usage Hub','Quit AI Usage Hub'),'close')}</section></div>
+      ${action('quit',t('退出 ','Quit ')+brand,'close')}</section></div>
     <div class="stack"><section class="panel setpanel"><h2>${t('模型定价','Model prices')}</h2>
       <p class="caption">${t('OpenRouter 已收录 ','OpenRouter · ')+int(data.orModelCount||0)+t(' 个模型',' models')}</p>
       ${action('syncOpenRouter',t('同步最新价格','Sync prices'),'sync')}${action('openPricing',desktop?t('下载本地价格表','Download local pricing'):t('打开本地定价文件','Local pricing file'))}</section>
@@ -1098,6 +1103,7 @@ window.updateDashboard=(payload,barStyle,showInDock,isOccluded,scope,savedLang)=
   state.from||=month+'-01';state.to||=today;
   style=barStyle;dock=showInDock;occluded=isOccluded;barScope=scope;lang=savedLang==='en'?'en':'zh';
   document.documentElement.lang=t('zh-CN','en');
+  window.AsterControls?.update(data.privacyMode);
   prefs=P.normalize(rawPrefs,data);
   if(document.activeElement?.id!=='glass')P.applyGlass(prefs.glass);
   if(first){

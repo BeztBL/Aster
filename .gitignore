@@ -35,6 +35,18 @@ dashboard.log*
 .dashboard*
 .usage-ledger.lock
 
+# Private Codex credentials, profile metadata and local backups
+/Accounts/
+/App Backups/
+/config.toml
+api-key
+auth.json
+accounts.json
+miaoapi-activation.json
+usage-cache.json
+subscription-cache.json
+auto-reset.jsonl
+
 # OS Metadata
 .DS_Store
 Thumbs.db

@@ -123,6 +123,7 @@ class Attribution:
     def __init__(self, metadata, now, home, directory=None):
         self.home = home
         self.profiles = defaultdict(list)
+        self.dedicated = set()
         self.subscriptions = set()
         self.keys = {public_account_key(key): key for key in metadata}
         self.timeline = defaultdict(set)
@@ -133,6 +134,8 @@ class Attribution:
             public = public_account_key(key)
             if meta.get("kind") == "api":
                 self.profiles[meta["apiProvider"]].append(key)
+                if meta.get("_dedicatedProvider"):
+                    self.dedicated.add(meta["apiProvider"])
             elif meta.get("kind") == "account":
                 self.subscriptions.add(key)
                 for minutes, reset in meta.get("_resets", {}).items():
@@ -203,11 +206,16 @@ class Attribution:
             quota = self._quota(step, when)
             if quota:
                 return (quota, "quota") if quota != "unknown" else ("unknown", "unresolved")
-        if switched in self.profiles.get(provider, ()):
+        profiles = self.profiles.get(provider, ())
+        # A per-profile provider identifies older and untimed events without
+        # extrapolating a switch timestamp. Shared presets still need evidence.
+        if provider in self.dedicated and len(profiles) == 1:
+            return profiles[0], "provider"
+        if switched in profiles:
             return switched, "switch"
         if provider and provider != "openai":
             key = "api:" + provider
-            return key, "unresolved" if self.profiles.get(provider) else "provider"
+            return key, "unresolved" if profiles else "provider"
         if switched and switched.startswith("api:"):
             return "unknown", "unresolved"
         if switched in self.subscriptions:

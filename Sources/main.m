@@ -1,5 +1,12 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#if ASTER_ACCOUNTS
+#import <UserNotifications/UserNotifications.h>
+#import "AsterNative-Swift.h"
+static NSString *const appTitle = @"Aster";
+#else
+static NSString *const appTitle = @"AI Usage Hub";
+#endif
 
 static const CGFloat dashboardWidth = 428.0;
 static const CGFloat initialDashboardHeight = 480.0;
@@ -30,7 +37,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         if (idx > 0) add(@"  ·  ", minorAttrs);
         NSString *label = part[@"label"];
         if (label.length > 0) add([label stringByAppendingString:@" "], minorAttrs);
-        add(@"$", minorAttrs);
+        if (![part[@"percentage"] boolValue]) add(@"$", minorAttrs);
         add(part[@"value"], valueAttrs);
     }];
     return title;
@@ -92,6 +99,12 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 @property (assign, nonatomic) BOOL engineIncludesExplorer;
 @property (assign, nonatomic) BOOL pendingRefresh;
 @property (assign, nonatomic) BOOL pendingForceSync;
+#if ASTER_ACCOUNTS
+@property (strong, nonatomic) AsterAccounts *accounts;
+@property (copy, nonatomic) NSDictionary *accountSnapshot;
+@property (copy, nonatomic) NSString *activeProfile;
+@property (assign, nonatomic) BOOL accountPushScheduled;
+#endif
 @end
 
 @implementation AppDelegate
@@ -141,12 +154,12 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     self.statusItem.visible = YES;
     NSStatusBarButton *statusButton = self.statusItem.button;
     statusButton.font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
-    NSImage *bolt = [NSImage imageWithSystemSymbolName:@"chart.bar.fill" accessibilityDescription:@"AI Usage Hub"];
+    NSImage *bolt = [NSImage imageWithSystemSymbolName:@"chart.bar.fill" accessibilityDescription:appTitle];
     statusButton.image = [bolt imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium scale:NSImageSymbolScaleMedium]];
     statusButton.image.template = YES;
     statusButton.imagePosition = NSImageOnly;
-    statusButton.toolTip = @"AI Usage Hub";
+    statusButton.toolTip = appTitle;
     statusButton.target = self;
     statusButton.action = @selector(toggleUI:);
     self.dashboardHeight = initialDashboardHeight;
@@ -173,6 +186,14 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
                                                 userInfo:nil
                                                  repeats:YES];
 
+#if ASTER_ACCOUNTS
+    self.accounts = [AsterAccounts new];
+    [self updateAccountAppearance];
+    __weak typeof(self) weakSelf = self;
+    [self.accounts startWithChangeHandler:^(NSString *json) {
+        [weakSelf acceptAccountSnapshot:json];
+    }];
+#endif
     NSArray *arguments = NSProcessInfo.processInfo.arguments;
     if ([arguments containsObject:@"--explore"]) {
         [self openExplorer:@{}];
@@ -186,6 +207,83 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         });
     }
 }
+
+#if ASTER_ACCOUNTS
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    return self.accounts.isBusy ? NSTerminateCancel : NSTerminateNow;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    [self.timer invalidate];
+    [self.accounts stop];
+}
+
+// Swift only supplies masked display data and local profile handles. Never
+// forward credentials, file paths, or subscription responses into WebKit.
+- (void)acceptAccountSnapshot:(NSString *)json {
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *snapshot = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![snapshot isKindOfClass:NSDictionary.class] || ![snapshot[@"accounts"] isKindOfClass:NSArray.class]) return;
+    self.accountSnapshot = snapshot;
+    // Coalesce the per-profile events that arrive during a quota refresh.
+    if (self.accountPushScheduled) return;
+    self.accountPushScheduled = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        self.accountPushScheduled = NO;
+        [self publishAccountsToView:self.webView];
+        [self publishAccountsToView:self.explorerWebView];
+        [self updateMenuBarTitle];
+        NSString *active = @"";
+        for (NSDictionary *item in self.accountSnapshot[@"accounts"]) {
+            if ([item[@"active"] boolValue]) active = item[@"id"];
+        }
+        BOOL changed = self.activeProfile && ![active isEqualToString:self.activeProfile];
+        self.activeProfile = active;
+        if (changed) {
+            if (self.engineInFlight) self.pendingRefresh = YES;
+            else [self refreshDataWithSync:NO];
+        }
+    });
+}
+
+- (void)updateAccountAppearance {
+    id glass = self.preferences[@"glass"];
+    [self.accounts setPrivacyMode:(!self.latestPayload || [self.latestPayload[@"privacyMode"] boolValue])
+                           glass:([glass isKindOfClass:NSNumber.class] ? glass : nil)];
+}
+
+- (void)publishAccountsToView:(WKWebView *)view {
+    if (!view || !self.accountSnapshot || !(view == self.webView ? self.pageLoaded : self.explorerLoaded)) return;
+    NSDictionary *snapshot = self.accountSnapshot;
+    if (!self.latestPayload || [self.latestPayload[@"privacyMode"] boolValue]) {
+        NSMutableArray *masked = [NSMutableArray array];
+        for (NSDictionary *item in snapshot[@"accounts"]) {
+            NSMutableDictionary *safe = [item mutableCopy];
+            [safe removeObjectsForKeys:@[@"label", @"plan"]];
+            [masked addObject:safe];
+        }
+        NSMutableDictionary *safe = [snapshot mutableCopy];
+        safe[@"accounts"] = masked;
+        snapshot = safe;
+    }
+    [view callAsyncJavaScript:@"window.updateAccounts(snapshot)" arguments:@{@"snapshot": snapshot}
+                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+// Only the two bundled documents and the compact preview may navigate.
+// In particular, a document reached through a link must never inherit an
+// account-management bridge.
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    NSURL *url = action.request.URL;
+    BOOL main = action.targetFrame.isMainFrame;
+    BOOL explorer = view == self.explorerWebView;
+    NSString *file = main && explorer ? @"explorer.html" : @"dashboard.html";
+    BOOL allowed = url.isFileURL && [url.path isEqualToString:[self.resDir stringByAppendingPathComponent:file]] &&
+        (main || (explorer && [url.fragment isEqualToString:@"preview"]));
+    decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+#endif
 
 - (void)timerTick {
     [self refreshDataWithSync:NO];
@@ -372,7 +470,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
             [self.fallbackWindow center];
         }
     }
-    self.fallbackWindow.title = [self.uiLang isEqualToString:@"en"] ? @"AI Coding Usage Hub" : @"AI 编程全平台看板";
+    self.fallbackWindow.title = appTitle;
     [self attachDashboardToView:self.fallbackWindow.contentView];
     [self resizeDashboard];
     [self.fallbackWindow makeKeyAndOrderFront:nil];
@@ -386,6 +484,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     NSString *prefs = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] ?: @"{}";
     NSString *source = [NSString stringWithFormat:@"%@window.AUH_NATIVE = true;window.AUH_PREFS = %@;",
         compact ? @"window.AUH_COMPACT = true;" : @"", prefs];
+#if ASTER_ACCOUNTS
+    source = [@"window.ASTER_ACCOUNTS = true;" stringByAppendingString:source];
+#endif
     [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:cfg];
@@ -436,7 +537,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     }
     self.pendingSelection = selection;
     NSWindow *window = self.explorerWindow;
-    window.title = [self.uiLang isEqualToString:@"en"] ? @"AI Usage Hub" : @"AI 编程用量";
+    window.title = appTitle;
     if (window.isMiniaturized) [window deminiaturize:nil];
     [self fitExplorerToScreen];
     [window makeKeyAndOrderFront:nil];
@@ -464,6 +565,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     if (webView == self.webView) self.pageLoaded = YES;
     else if (webView == self.explorerWebView) self.explorerLoaded = YES;
     else return;
+#if ASTER_ACCOUNTS
+    [self publishAccountsToView:webView];
+#endif
     [self pushPreferencesToView:webView];
     [self pushToView:webView];
 }
@@ -571,7 +675,18 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.engineInFlight = NO;
                 if (parsedJson && dashboardJSON && [totalFrom isEqualToString:[self totalFrom]]) {
+#if ASTER_ACCOUNTS
+                    BOOL privacyChanged = !self.latestPayload ||
+                        [self.latestPayload[@"privacyMode"] boolValue] != [parsedJson[@"privacyMode"] boolValue];
+#endif
                     self.latestPayload = parsedJson;
+#if ASTER_ACCOUNTS
+                    if (privacyChanged) {
+                        [self updateAccountAppearance];
+                        [self publishAccountsToView:self.webView];
+                        [self publishAccountsToView:self.explorerWebView];
+                    }
+#endif
                     self.dashboardJSON = dashboardJSON;
                     self.explorerJSON = (self.explorerWindow.isVisible || self.pendingSelection) ? explorerJSON : nil;
                     [self updateMenuBarTitle];
@@ -591,8 +706,8 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 
 - (void)updateMenuBarTitle {
     BOOL isEn = [self.uiLang isEqualToString:@"en"];
-    self.explorerWindow.title = isEn ? @"AI Usage Hub" : @"AI 编程用量";
-    self.fallbackWindow.title = isEn ? @"AI Coding Usage Hub" : @"AI 编程全平台看板";
+    self.explorerWindow.title = appTitle;
+    self.fallbackWindow.title = appTitle;
     if (!self.latestPayload || !self.statusItem.button) return;
     NSDictionary *scopes = self.latestPayload[@"scopes"];
     NSDictionary *scObj = scopes[self.barScope] ?: scopes[@"all"];
@@ -621,7 +736,15 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     }
     NSString *txt = [plainParts componentsJoinedByString:@" · "];
     NSStatusBarButton *button = self.statusItem.button;
-    button.toolTip = [NSString stringWithFormat:@"AI Usage Hub · %@", txt];
+#if ASTER_ACCOUNTS
+    NSNumber *remaining = self.accountSnapshot[@"remaining"];
+    if ([self.accountSnapshot[@"showRemaining"] boolValue] && [remaining isKindOfClass:NSNumber.class]) {
+        NSString *value = [NSString stringWithFormat:@"%@%%", remaining];
+        parts = [parts arrayByAddingObject:@{@"percentage": @YES, @"value": value}];
+        txt = [txt stringByAppendingFormat:@" · Codex %@", value];
+    }
+#endif
+    button.toolTip = [NSString stringWithFormat:@"%@ · %@", appTitle, txt];
     if (self.compactStatusItem || [self.barStyle isEqualToString:@"icon_only"]) {
         [self useCompactStatusItem];
         return;
@@ -758,6 +881,27 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     NSString *action = body[@"action"];
     if (![action isKindOfClass:NSString.class]) return;
 
+#if ASTER_ACCOUNTS
+    if ([action hasPrefix:@"account"]) {
+        NSURL *document = message.webView.URL;
+        NSString *file = fromExplorer ? @"explorer.html" : @"dashboard.html";
+        if (!document.isFileURL || ![document.path isEqualToString:[self.resDir stringByAppendingPathComponent:file]]) return;
+        if ([action isEqualToString:@"accountRefresh"]) {
+            [self.accounts refresh];
+        } else if ([action isEqualToString:@"accountManage"] || [action isEqualToString:@"accountSwitch"]) {
+            id value = body[@"value"];
+            if (!fromExplorer) {
+                if (self.popover.isShown) [self.popover performClose:nil];
+                [self.fallbackWindow orderOut:nil];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([action isEqualToString:@"accountManage"]) [self.accounts manage];
+                else if ([value isKindOfClass:NSString.class]) [self.accounts switchTo:value];
+            });
+        }
+        return;
+    }
+#endif
     if ([action isEqualToString:@"openExplorer"] && !fromExplorer) {
         NSDictionary *requested = [body[@"value"] isKindOfClass:NSDictionary.class] ? body[@"value"] : @{};
         NSMutableDictionary *selection = [NSMutableDictionary dictionary];
@@ -773,6 +917,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
             || [self.preferences isEqualToDictionary:prefs]) return;
         NSString *oldTotalFrom = [self totalFrom];
         self.preferences = prefs;
+#if ASTER_ACCOUNTS
+        [self updateAccountAppearance];
+#endif
         [NSUserDefaults.standardUserDefaults setObject:prefs forKey:@"preferencesV1"];
         [self pushPreferencesToView:self.webView];
         [self pushPreferencesToView:self.explorerWebView];
