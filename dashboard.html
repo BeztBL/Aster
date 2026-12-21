@@ -4,160 +4,215 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Usage Hub</title>
+<script>
+  const PREVIEW = window.parent !== window && location.hash === '#preview' &&
+    (location.protocol === 'file:' || location.origin === window.parent.location.origin);
+  const DESKTOP = !PREVIEW && location.protocol === 'http:' && !window.webkit?.messageHandlers?.bridge;
+  const COMPACT = PREVIEW || (window.AUH_COMPACT ?? DESKTOP);
+  if (DESKTOP) document.write('<script src="desktop_bridge.js"><\/script>');
+  if (COMPACT) {
+    document.documentElement.classList.add('compact');
+    if (PREVIEW) document.documentElement.classList.add('preview');
+    // Resolve the shared helper synchronously before the first native snapshot.
+    document.write('<script src="preferences.js"><\/script>');
+  }
+</script>
 <style>
   :root {
     color-scheme: dark light;
-    --bg: #191a1d;
-    --panel: #242529;
-    --panel-2: rgba(240, 245, 255, .07);
-    --hover: rgba(240, 245, 255, .10);
-    --solid: #494b50;
-    --line: rgba(235, 240, 255, .09);
-    --line-2: rgba(235, 240, 255, .17);
-    --text: #f5f5f7;
-    --text-2: #d0d3da;
-    --muted: #a2a7b1;
-    --faint: #858b97;
-    --accent: #73b4ff;
-    --accent-soft: rgba(77, 157, 255, .14);
-    --control: #0875e5;
-    --grad: linear-gradient(90deg, #488cf2, #61b7ff);
-    --good: #61d9bf;
-    --good-soft: rgba(59, 211, 170, .095);
-    --warn: #f7a35a;
-    --warn-soft: rgba(247, 163, 90, 0.14);
-    --danger: #ff6b70;
-    --c-cached: #9a8cff;
-    --c-write: #f385ad;
-    --c-uncached: #46c3f2;
-    --c-output: #f5c04e;
-    --h0: #35373d;
-    --h1: #274c79;
-    --h2: #316cb4;
-    --h3: #4996eb;
-    --h4: #80c4ff;
-    --sheet: rgba(22, 24, 31, 0.97);
-    --shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.4);
+    --bg: #15171d; --panel: #1f222a; --panel-2: #ffffff0e; --hover: #ffffff16;
+    --solid: #373b46; --line: #e3edff17; --line-2: #e3edff29;
+    --text: #f6f8fc; --text-2: #d1d6df; --muted: #a1a9b9; --faint: #8d96a7;
+    --accent: #b5f875; --accent-soft: #b5f87518; --on-accent: #16200c;
+    --control: #347552; --grad: linear-gradient(90deg,#37cbae,#b5f875);
+    --good: #65e2c2; --good-soft: #49eec015;
+    --warn: #ffc172; --warn-soft: #ffaf5219; --danger: #ff838b;
+    --c-cached: #8d9fff; --c-write: #f18db3; --c-uncached: #48d5bd; --c-output: #ffc473;
+    --h0: #2a3037; --h1: #225754; --h2: #2d9484; --h3: #65d69f; --h4: #b5f875;
+    --bloom: #536c451e; --peak: #defebc; --bar-high: #c1fc78; --bar-low: #37bda8;
+    --sheet: #22252cfb; --shadow: 0 12px 32px #0006,0 1px 6px #0002;
+    --pad: clamp(13px,4.6vw,22px);
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #f1f2f5;
-      --panel: #fff;
-      --panel-2: rgba(25, 39, 55, .06);
-      --hover: rgba(25, 39, 55, .09);
-      --solid: #fff;
-      --line: rgba(25, 39, 55, .085);
-      --line-2: rgba(25, 39, 55, .15);
-      --text: #17191e;
-      --text-2: #414854;
-      --muted: #616978;
-      --faint: #747d8c;
-      --accent: #0465cf;
-      --accent-soft: #eaf3ff;
-      --grad: linear-gradient(90deg, #1869df, #459ff8);
-      --good: #00785f;
-      --good-soft: #eaf8f3;
-      --warn: #db740d;
-      --warn-soft: rgba(219, 116, 13, 0.10);
-      --danger: #e0353b;
-      --c-cached: #6d5cf0;
-      --c-write: #cb4379;
-      --c-uncached: #0ea5e9;
-      --c-output: #e2920f;
-      --h0: #ebedf2;
-      --h1: #c6e3ff;
-      --h2: #81bcff;
-      --h3: #3c8af0;
-      --h4: #0b57c7;
-      --sheet: rgba(255, 255, 255, 0.98);
-      --shadow: 0 20px 44px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08);
+      --bg: #f9fafb; --panel: #fff; --panel-2: #18314c0b; --hover: #18314c12;
+      --solid: #fff; --line: #18314c16; --line-2: #18314c29;
+      --text: #141e26; --text-2: #374654; --muted: #566675; --faint: #677580;
+      --accent: #286347; --accent-soft: #dff1e5; --on-accent: #fff;
+      --control: #247556; --grad: linear-gradient(90deg,#159593,#579e24);
+      --good: #007b63; --good-soft: #e1f4ed;
+      --warn: #a7550c; --warn-soft: #fff2dd; --danger: #cf313b;
+      --c-cached: #5861d2; --c-write: #cb4379; --c-uncached: #099c89; --c-output: #df8c19;
+      --h0: #e2e9ea; --h1: #b5dfcf; --h2: #6dc89c; --h3: #2b9e76; --h4: #197149;
+      --bloom: #c6ebcb5c; --peak: #19553c; --bar-high: #77b81c; --bar-low: #059385;
+      --sheet: #fffffff9; --shadow: 0 12px 35px #18263726,0 2px 6px #1826370a;
     }
-    .panel { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035); }
   }
-
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-user-select: none; user-select: none; }
   html { background: var(--bg); }
   body {
-    width: 100%; max-width: 640px; min-height: 100vh; margin: 0 auto;
-    padding: 12px 13px 14px; position: relative;
-    font: 12px/1.4 system-ui, sans-serif;
-    color: var(--text); -webkit-font-smoothing: antialiased;
-    background: var(--bg);
+    width: 100%; max-width: 640px; margin: 0 auto; position: relative;
+    font: 12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+    color: var(--text); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+    background: radial-gradient(ellipse 85% 340px at 12% -60px, var(--bloom),transparent), var(--bg);
   }
+  body:not(.ready) { min-height: 450px; }
+  body:not(.ready) > section, body:not(.ready) .footer { display: none; }
   [hidden] { display: none !important; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .rd { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
-  .tn { font-variant-numeric: tabular-nums; }
-
-  /* Header */
-  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; position: relative; z-index: 20; }
-  .app-mark { width: 26px; height: 26px; flex-shrink: 0; }
-  .title-block { display: flex; align-items: baseline; gap: 9px; flex: 1; min-width: 0; }
-  .title { font-size: 15px; font-weight: 650; letter-spacing: -0.2px; }
-  .status { font-size: 10.5px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-  .actions { display: flex; gap: 2px; flex-shrink: 0; }
-  .icon-btn {
-    height: 26px; min-width: 26px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent;
-    color: var(--text-2); font: 600 11px -apple-system, sans-serif; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; transition: background 0.15s, color 0.15s;
+  svg.symbol, .icon-btn svg, .chart-kind svg, .jump svg, .recent svg {
+    display: block; fill: none; stroke: currentColor; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round;
   }
+  .top, .actions, .scope-picker, .tools, .chart-kind, .pills, .p-head, .hero-stat > span, .recent, .recent-window, .jump, .attribution, .hmeta, .scope-legend, .scope-legend button, summary { display: flex; align-items: center; }
+  .top { padding: 12px calc(var(--pad) - 4px) 9px var(--pad); gap: 9px; }
+  .app-mark { width: 26px; height: 26px; flex: none; }
+  .app-mark svg { display: block; width: 100%; height: 100%; }
+  .title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .scope-picker { position: relative; font-size: 15px; font-weight: 660; gap: 6px; border-radius: 6px; padding: 3px 4px; margin-left: -4px; }
+  .scope-picker svg { width: 13px; height: 13px; color: var(--muted); stroke-width: 2; }
+  .scope-picker:hover { background: var(--hover); }
+  #scopeSelect { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+  .scope-picker:focus-within { box-shadow: 0 0 0 1px var(--line-2); }
+  .status, .eyebrow { min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .eyebrow { font-weight: 550; color: var(--good); font-size: 12px; }
+  .eyebrow:empty, .eyebrow:not(:empty) + .status { display: none; }
+  .actions { margin-left: auto; gap: 1px; flex: none; }
+  .icon-btn { height: 29px; min-width: 29px; padding: 0 7px; border-radius: 8px; color: var(--text-2); display: grid; place-items: center; font-weight: 600; font-size: 11px; }
+  .icon-btn svg { width: 16px; height: 16px; }
   .icon-btn:hover { background: var(--hover); color: var(--text); }
   .icon-btn.active { background: var(--accent-soft); color: var(--accent); }
-  .icon-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .spinning svg { animation: spin 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
-  .notice { background: var(--panel-2); color: var(--text-2); border-radius: 10px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; margin-bottom: 10px; user-select: text; }
-  .notice[data-error="true"] { background: var(--warn-soft); color: var(--warn); }
-
-  /* The time selector applies to totals and charts. Activity always uses a rolling window. */
-  .ranges { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--panel-2); border-radius: 9px; padding: 3px; margin-bottom: 10px; }
-  .range { position: relative; padding: 4px 0; line-height: 17px; background: none; border: 0; font: inherit; font-weight: 500; color: var(--text-2); cursor: pointer; }
+  .spinning svg { animation: spin .6s ease; }
+  .notice { margin: 0 var(--pad) 9px; color: var(--text-2); overflow-wrap: anywhere; }
+  .notice[data-error="true"] { color: var(--warn); }
+  .ranges { margin: 0 var(--pad); position: relative; display: grid; grid-template-columns: repeat(5,1fr); padding: 3px; background: var(--panel-2); border-radius: 11px; }
+  .range { position: relative; line-height: 26px; color: var(--muted); font-weight: 500; border-radius: 8px; }
   .range:hover { color: var(--text); }
-  .range.active { color: var(--text); font-weight: 650; }
-  .rthumb { position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / 5); border-radius: 6px; background: var(--solid); box-shadow: 0 1px 3px #0002, 0 0 0 0.5px #0001; transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .23s cubic-bezier(.2,.8,.2,1); }
-
-  /* Overview */
-  .hero-head, .hero-body { display: flex; align-items: center; gap: 10px; }
-  .eyebrow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; color: var(--text-2); }
-  #scopeSelect { background-color: var(--panel-2); padding: 5px 22px 5px 10px; font-size: 12px; font-weight: 600; }
-  .hero-body { align-items: flex-start; margin: 12px 0 11px; gap: 0; }
-  .hero-stat { width: 50%; min-width: 0; }
-  .hero-stat + .hero-stat { padding-left: 14px; border-left: 1px solid var(--line); }
-  .hero-stat > span { font-size: 11px; font-weight: 500; color: var(--muted); }
-  .amount { font: 650 clamp(22px, 7.1vw, 31px)/1.2 ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.8px; margin-top: 2px; white-space: nowrap; }
-  .amount.wide { font-size: clamp(18px, 5.75vw, 26px); }
-  .amount.extra-wide { font-size: clamp(14px, 4.5vw, 23px); }
-  .amount .dec, .amount .unit { font-size: .75em; }
-  .amount .cur { font-size: .76em; margin-right: 1px; }
-  .cache-facts, .facts { display: flex; flex-wrap: wrap; gap: 1px 8px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
+  .range.active { color: var(--on-accent); font-weight: 650; }
+  .rthumb { position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px)/5); border-radius: 8px; background: var(--accent); transform: translateX(calc(var(--i)*100%)); transition: transform .19s cubic-bezier(.2,.8,.25,1); }
+  .hero { padding: 17px var(--pad) 0; }
+  .hero-body { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .hero-stat { min-width: 0; }
+  .hero-stat > span { color: var(--muted); font-size: 12px; gap: 5px; font-weight: 500; }
+  .hero-stat + .hero-stat { padding-left: 5px; }
+  .amount { font-size: clamp(26px,8.8vw,40px); font-weight: 650; line-height: 1.15; min-height: 1.15em; letter-spacing: -.044em; white-space: nowrap; margin: 2px 0 4px -1px; }
+  .amount .unit, .amount .cur { font-size: .68em; font-weight: 550; letter-spacing: -.025em; }
+  .amount .unit { margin-left: 3px; color: var(--accent); }
+  .amount .cur { margin-right: 2px; color: var(--muted); vertical-align: .32em; }
+  .amount .dec { color: var(--text-2); font-size: .77em; letter-spacing: -.045em; }
+  .facts, .cache-facts { display: flex; gap: 0 9px; flex-wrap: wrap; color: var(--muted); font-size: 11px; }
   .cache-facts b { color: var(--text-2); font-weight: 600; }
-  .cache-facts .saving b { color: var(--good); }
-  .recent, .jump { display: flex; align-items: center; gap: 4px 8px; font-size: 11px; color: var(--muted); }
-  .recent { flex-wrap: wrap; padding: 8px 10px; border-radius: 9px; background: var(--panel-2); }
-  .recent.has-usage { background: var(--good-soft); }
-  .recent-window { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+  .saving b { color: var(--good); }
+  .p-head { gap: 8px; justify-content: space-between; }
+  .p-title { min-width: 0; font-size: 13px; font-weight: 630; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .p-side { flex: none; color: var(--muted); font-size: 11px; }
+  .chart-head { margin: 16px 0 7px; }
+  .tools { margin-left: auto; gap: 7px; }
+  .pills, .chart-kind { padding: 2px; border-radius: 8px; gap: 1px; background: var(--panel-2); }
+  .pill, .chart-kind button { padding: 3px 8px; min-height: 21px; border-radius: 6px; color: var(--muted); font-size: 10.5px; font-weight: 560; }
+  .pill:hover, .chart-kind button:hover { color: var(--text); }
+  .pill.active, .chart-kind [aria-pressed="true"] { color: var(--text); background: var(--solid); box-shadow: 0 1px 2px #0001; }
+  .chart-kind button { padding: 3px 6px; }
+  .chart-kind svg { width: 15px; height: 15px; }
+  .chart-kind [aria-pressed="true"] { color: var(--accent); }
+  .hmeta { flex-wrap: wrap; justify-content: space-between; gap: 4px 7px; margin-top: 7px; color: var(--muted); font-size: 10.5px; }
+  .hmeta b { color: var(--text-2); font-weight: 580; margin-left: 4px; }
+  .hmeta .high { color: var(--accent); }
+  .heat { position: relative; }
+  .heat svg { display: block; width: 100%; overflow: visible; }
+  .heat text { font: 10px -apple-system, system-ui, sans-serif; fill: var(--faint); font-variant-numeric: tabular-nums; }
+  .heat text.empty { font-size: 12px; fill: var(--muted); }
+  .heat text.peak-tag { fill: var(--peak); font-size: 10.5px; font-weight: 640; }
+  .heat rect.cell.on { stroke: var(--text); stroke-width: 1.2; }
+  .guide { stroke: var(--line); stroke-dasharray: 2 3; }
+  .column { pointer-events: none; }
+  .slot { fill: transparent; }
+  .slot.on { fill: var(--hover); }
+  .slot.on + .column { fill: var(--peak); }
+  .activity-stack { background: var(--panel); margin: 13px calc(var(--pad) - 5px) 0; border-radius: 14px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--line); }
+  .activity-stack:has(> [hidden] + [hidden]) { display: none; }
+  .recent, .jump { flex-wrap: wrap; color: var(--muted); gap: 3px 8px; font-size: 11px; min-height: 36px; padding: 7px 0; }
+  .recent-window { gap: 6px; color: var(--text-2); }
   .recent-window svg { width: 16px; height: 16px; color: var(--faint); }
-  .recent.has-usage .recent-window svg, .recent.has-usage b { color: var(--good); }
-  .recent-window b { font-size: 12px; color: var(--text); font-weight: 650; }
+  .recent-window b { font-weight: 620; color: var(--text); font-size: 12px; }
+  .has-usage .recent-window svg, .has-usage b { color: var(--good); }
   #recentTime { margin-left: auto; }
-  .jump { width: 100%; margin-top: 6px; padding: 5px 4px; border-radius: 6px; font-family: inherit; border: 0; background: transparent; cursor: pointer; text-align: left; }
+  .jump { width: calc(100% + 24px); margin: 0 -12px; padding: 7px 12px; border-radius: 0 0 14px 14px; flex-wrap: nowrap; gap: 6px; position: relative; }
+  .recent:not([hidden]) + .jump::before { content: ""; position: absolute; inset: 0 12px auto; height: 1px; background: var(--line); }
   .jump:hover { background: var(--hover); }
-  .jump::after { content: ""; height: 5px; width: 5px; border: solid var(--muted); border-width: 1.4px 1.4px 0 0; transform: rotate(45deg); margin-right: 4px; }
-  .jump .attribution { display: flex; align-items: center; gap: 8px; }
-  .jump .proof { font-size: 10px; }
-  .api-tag { padding: 1px 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 650; }
-  .jump > :not(.name) { flex-shrink: 0; }
+  .jump::after { content: ""; width: 5px; height: 5px; border: solid var(--faint); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); margin-right: 2px; flex: none; }
   .jump .name { margin-right: auto; }
-  .distribution { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); }
-  .distribution-label { color: var(--muted); font-size: 10.5px; margin-bottom: 5px; }
-  .scope-mix { display: flex; gap: 2px; height: 5px; background: var(--panel-2); border-radius: 5px; overflow: hidden; }
-  .scope-mix i { min-width: 1px; }
-  .scope-legend { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 4px; }
-  .scope-legend button { display: inline-flex; align-items: center; gap: 4px; min-height: 23px; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 10.5px; cursor: pointer; }
+  .attribution { gap: 8px; }
+  .api-tag { background: var(--accent-soft); color: var(--accent); font-size: 9px; font-weight: 670; padding: 2px 4px; border-radius: 4px; }
+  .jump > :not(.name) { flex: none; }
+  .usage-summary { display: contents; }
+  .distribution { padding: 14px var(--pad) 7px; }
+  .distribution-label { font-size: 12px; color: var(--text-2); font-weight: 560; }
+  .scope-mix, .meter { display: flex; gap: 2px; height: 7px; background: var(--panel-2); border-radius: 6px; overflow: hidden; }
+  .scope-mix { margin: 8px 0 3px; }
+  .scope-mix i, .meter i { min-width: 1px; }
+  .scope-legend { flex-wrap: wrap; gap: 1px 12px; }
+  .scope-legend button { gap: 5px; min-height: 25px; font-size: 11.5px; color: var(--muted); border-radius: 4px; }
+  .scope-legend i { width: 7px; height: 7px; border-radius: 50%; }
+  .scope-legend b { font-weight: 600; color: var(--text); }
   .scope-legend button:hover, .scope-legend button[aria-pressed="true"] { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-  .scope-legend i { width: 6px; height: 6px; border-radius: 2px; }
-  .scope-legend b { font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; }
-  .scope-empty { color: var(--muted); font-size: 10.5px; padding: 3px 0; }
+  .scope-empty { font-size: 11px; color: var(--muted); }
+  #codexAccountSection, #middleCard, #modelPanel { margin: 0 var(--pad); padding: 11px 0; border-bottom: 1px solid var(--line); }
+  #codexAccountSection { padding-bottom: 6px; }
+  #modelPanel { padding-top: 9px; }
+  #middleCard .p-title { overflow-wrap: anywhere; white-space: normal; }
+  #middleCard .foot { margin-top: 5px; }
+  #middleCard .ctx-big { font-size: 21px; }
+  #middleCard .track { height: 4px; }
+  #middleCard .acct-quota { font-size: 11px; }
+  #middleCard .ctx-top { align-items: center; }
+  #codexAcctChips .acct-chip { padding-block: 5px; }
+  #codexAcctChips .acct-icon.api { color: var(--good); background: var(--good-soft); }
+  #codexAcctChips .configured { color: var(--text-2); }
+  #codexAcctChips .latest { color: var(--accent); }
+  #codexAccountSection .acct-cols { margin: 5px 0 2px; }
+  #codexAccountSection .acct-more { padding: 6px 0; margin: 0; }
+  #modelTitle { flex: 1; }
+  .model-columns, .mrow { display: grid; grid-template-columns: minmax(0,1fr) 46px 64px 72px; gap: 7px; align-items: center; text-align: right; }
+  .model-columns { color: var(--muted); font-size: 10.5px; margin-top: 3px; }
+  .model-columns button { text-align: right; min-height: 23px; }
+  .model-columns button:hover { color: var(--text); }
+  .model-columns button[aria-pressed="true"] { color: var(--good); }
+  .model-columns button[aria-pressed="true"]::before { content: "↓ "; }
+  .model-columns > :first-child { text-align: left; }
+  .models { max-height: 164px; overflow-y: auto; padding-right: 5px; margin-right: -5px; }
+  .models.more:not(.end) { -webkit-mask-image: linear-gradient(#000 86%,transparent); mask-image: linear-gradient(#000 86%,transparent); }
+  .models::-webkit-scrollbar { width: 4px; }
+  .models::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; }
+  .mrow { min-height: 30px; font-size: 12px; }
+  .mrow + .mrow { border-top: 1px solid var(--line); }
+  .mname { min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; font-weight: 550; }
+  .mname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mname svg { flex: none; height: 15px; width: 15px; transform: rotate(-90deg); }
+  .mval { font-weight: 610; font-size: 12px; }
+  .msteps, .musage { color: var(--text-2); }
+  .mextra { text-align: left; grid-column: 1/-1; color: var(--muted); font-size: 11px; margin: -5px 0 5px 23px; overflow-wrap: anywhere; }
+  .wtag { color: var(--warn); margin-right: 6px; font-size: 10px; font-style: normal; }
+  .empty-msg { padding: 6px 0; font-size: 12px; color: var(--muted); }
+  .detail-list, .sources { margin: 0 var(--pad); }
+  .detail-list > details, .sources { border-bottom: 1px solid var(--line); }
+  summary { min-height: 33px; gap: 8px; cursor: pointer; list-style: none; font-size: 11.5px; color: var(--text-2); }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ""; height: 5px; width: 5px; border: solid var(--muted); border-width: 0 1.4px 1.4px 0; transform: rotate(45deg); margin: -3px 2px 0 1px; flex: none; }
+  details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+  summary:hover { color: var(--accent); }
+  summary .p-title { font: inherit; }
+  #mixTotal, .sources summary .p-side, #basisLabel::after { margin-left: auto; color: var(--muted); }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.55; margin-bottom: 7px; overflow-wrap: anywhere; }
+  .stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin: 8px 0 12px; }
+  .stat .k { display: flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); }
+  .stat .k i { width: 6px; height: 6px; border-radius: 2px; flex: none; }
+  .stat .v { margin-top: 2px; font-size: 14px; font-weight: 610; }
+  .footer { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px var(--pad) 12px; color: var(--muted); font-size: 10.5px; }
+  .link { flex: none; font-size: 11.5px; font-weight: 610; color: var(--accent); padding: 4px; border-radius: 6px; }
+  .link:hover { background: var(--accent-soft); }
   /* Codex sources. Scoping a report never changes the selection in Account Switcher. */
   .codex-accts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .acct-reset { font: 550 11px system-ui; color: var(--accent); background: var(--accent-soft); border-radius: 6px; border: none; padding: 4px 8px; cursor: pointer; }
@@ -193,49 +248,8 @@
   .acct-share i > b { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
   .acct-more { width: 100%; padding: 7px 0 0; margin-top: 4px; border: 0; border-top: 1px solid var(--line); background: none; font: 550 11px system-ui; color: var(--accent); cursor: pointer; }
   .acct-more:hover { text-decoration: underline; }
-  .basis { margin-top: 6px; }
-  .basis summary { color: var(--muted); font-size: 10.5px; cursor: pointer; }
-  .basis .note { margin-top: 4px; line-height: 1.5; }
   .acct-quota { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .acct-quota b { color: var(--text-2); font-weight: 600; }
-  .token-details { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
-  .token-details summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; color: var(--muted); font-size: 10.5px; padding: 3px 0; }
-  .token-details summary::-webkit-details-marker { display: none; }
-  .token-details summary::after { content: ""; height: 5px; width: 5px; border: solid currentColor; border-width: 0 1.3px 1.3px 0; transform: rotate(45deg); margin: -2px 2px 0 7px; }
-  .token-details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
-  #mixTotal { margin-left: auto; color: var(--text-2); font-weight: 600; }
-  .meter { display: flex; gap: 2px; height: 4px; margin-top: 14px; border-radius: 99px; overflow: hidden; background: var(--panel-2); }
-  .meter i { display: block; height: 100%; border-radius: 99px; flex: 0 1 auto; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; margin: 7px 0 2px; }
-  .stat .k { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; }
-  .stat .k i { width: 6px; height: 2px; border-radius: 2px; flex-shrink: 0; }
-  .stat .v { font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
-  .note { font-size: 10.5px; color: var(--muted); margin-top: 9px; }
-
-  /* Panels */
-  .panel { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 13px; margin-bottom: 9px; }
-  .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  .p-title { font-size: 12.5px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .p-side { font-size: 10px; color: var(--muted); flex-shrink: 0; }
-  .tools { display: flex; gap: 4px; flex-shrink: 0; }
-  .pills { display: inline-flex; gap: 1px; padding: 2px; border-radius: 7px; background: var(--panel-2); }
-  .pill { font-size: 10px; font-weight: 600; color: var(--muted); padding: 2px 7px; border-radius: 5px; cursor: pointer; font-variant-numeric: tabular-nums; }
-  .pill:hover { color: var(--text); }
-  .pill.active { background: var(--solid); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
-
-  /* Heat grid */
-  .hmeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; margin-bottom: 10px; }
-  .hmeta div { min-width: 0; }
-  .hmeta .k { font-size: 10px; color: var(--muted); }
-  .hmeta .v { display: flex; flex-wrap: wrap; align-items: baseline; font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; margin-top: 1px; white-space: nowrap; }
-  .hmeta .v small { font-size: 10px; color: var(--muted); font-weight: 500; margin-left: 4px; font-family: -apple-system, sans-serif; }
-  .heat { position: relative; }
-  .heat svg { display: block; width: 100%; overflow: visible; }
-  .heat rect.cell { transition: opacity 0.15s; }
-  .heat:hover rect.cell { opacity: 0.55; }
-  .heat:hover rect.cell.on { opacity: 1; stroke: var(--text); stroke-width: 1.2; }
-  .heat text { font: 9px -apple-system, sans-serif; fill: var(--faint); }
-  .heat text.empty { font-size: 11px; fill: var(--muted); }
   .scale { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 6px; font-size: 9.5px; color: var(--faint); }
   .scale i { width: 9px; height: 9px; border-radius: 2.5px; }
   .scale span { margin: 0 3px; }
@@ -265,45 +279,11 @@
   .btn { border: 0; border-radius: 8px; padding: 6px 11px; font: 600 11px -apple-system, "PingFang SC", sans-serif; cursor: pointer; background: var(--panel-2); color: var(--text); }
   .btn:hover { background: var(--hover); }
   .btn.primary { background: var(--control); color: #fff; }
-
-  /* Models */
-  .models { max-height: 202px; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
-  .models.more { -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
-  .models.more.end { -webkit-mask-image: none; mask-image: none; }
-  .models::-webkit-scrollbar { width: 4px; }
-  .models::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; }
-  .mrow { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; row-gap: 5px; padding: 7px 0; }
-  .mrow + .mrow { border-top: 1px solid var(--line); }
-  .mname { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; font-weight: 550; }
-  .mname i { width: 3px; height: 12px; border-radius: 2px; flex-shrink: 0; }
-  .mname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wtag { font-size: 9px; font-weight: 650; padding: 1px 6px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); flex-shrink: 0; white-space: nowrap; }
-  .mval { font-weight: 650; font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
-  .mbar { height: 3px; border-radius: 99px; background: var(--panel-2); overflow: hidden; align-self: center; margin-left: 10px; }
-  .mbar b { display: block; height: 100%; border-radius: 99px; }
-  .mmeta { font-size: 10px; color: var(--muted); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .empty-msg { font-size: 11px; color: var(--muted); padding: 4px 0; }
-
-  /* Local account and API configuration */
-  .sources { padding: 8px 13px; }
-  .sources summary { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 3px 0; }
-  .sources summary::-webkit-details-marker { display: none; }
-  .sources summary .p-side { margin-left: auto; }
-  .sources summary::after { content: ""; height: 5px; width: 5px; border: solid var(--muted); border-width: 0 1.3px 1.3px 0; transform: rotate(45deg); margin: -2px 2px 0; }
-  .sources[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
-  .sources .note { margin: 6px 0 4px; }
   .source-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; padding: 7px 0; }
   .source-row + .source-row { border-top: 1px solid var(--line); }
   .source-name { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
   .source-provider { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
   .source-status { text-align: right; font-size: 10.5px; color: var(--muted); }
-
-  /* Footer */
-  .footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 2px 3px 0; font-size: 10px; color: var(--muted); line-height: 1.45; font-variant-numeric: tabular-nums; }
-  .footer > span { min-width: 0; }
-  .link { border: 0; background: none; color: var(--accent); font: 600 10.5px -apple-system, "PingFang SC", sans-serif; padding: 2px 6px; border-radius: 6px; cursor: pointer; flex-shrink: 0; }
-  .link:hover { background: var(--accent-soft); }
-
   /* Settings sheet */
   .scrim { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, 0.25); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
   .scrim.open { opacity: 1; pointer-events: auto; }
@@ -338,63 +318,159 @@
   .switch span::before { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::before { transform: translateX(14px); }
-  @media (max-width: 406px) {
-    .acct-row { grid-template-columns: minmax(0,1fr) 66px 68px; gap: 5px; }
+  .scrim.open { background: #090e1566; -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+  .sheet { max-width: 410px; position: fixed; margin: auto; top: 12px; max-height: calc(100vh - 24px); overflow: auto; visibility: hidden; }
+  .sheet.open { visibility: visible; }
+  .sheet-head { font-size: 15px; }
+  .row { padding-block: 10px; }
+  .switch input:checked + span { background: var(--control); }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); }
+  .glabel { font-size: 11px; }
+  .sheet .group { margin-bottom: 9px; }
+  .sheet .group:last-child { margin-bottom: 0; }
+  .sheet select { min-width: 0; }
+  .acct-chips { max-height: 245px; }
+  .acct-chip .name { font-size: 12.5px; }
+  .acct-meta { font-size: 10.5px; }
+  @media (max-width: 405px) {
+    .acct-row { grid-template-columns: minmax(0,1fr) 65px 65px; gap: 5px; }
     .identity { gap: 5px; }
-    .jump .attribution { flex-direction: column; align-items: flex-end; gap: 0; }
-    .hero-stat + .hero-stat { padding-left: 9px; }
-    .cache-facts { font-size: 10px; gap: 0 5px; }
+    .jump .attribution { flex-direction: column; align-items: flex-end; gap: 0; font-size: 10px; }
+    .jump { gap: 5px; font-size: 10.5px; }
+    .cache-facts { gap: 0 6px; }
+    .pill { padding-inline: 5px; }
+    .model-columns, .mrow { grid-template-columns: minmax(0,1fr) 40px 54px 65px; gap: 5px; }
+    .mval, .mrow { font-size: 11px; }
+    .hmeta { font-size: 10px; }
+    .stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
   }
-  @media (max-width: 374px) {
-    body { padding: 9px; }
-    .panel { padding: 10px; }
-    .acct-row { grid-template-columns: minmax(0,1fr) 53px 63px; }
-    .acct-icon { width: 23px; height: 23px; font-size: 8px; }
+  @media (max-width: 366px) {
+    .top { gap: 6px; }
+    .scope-picker { font-size: 14px; }
+    .chart-head { gap: 4px; }
+    .chart-head .p-title { font-size: 11px; }
+    .chart-kind button { padding-inline: 4px; }
+    .tools { gap: 3px; }
+    .hero-stat + .hero-stat { padding-left: 0; }
+    .recent, .jump, .cache-facts, .facts { font-size: 10px; }
+    .recent-window b, .jump .name { font-size: 11px; }
+    .acct-row { grid-template-columns: minmax(0,1fr) 53px 60px; }
     .acct-cols { font-size: 9px; }
-    .hero-stat > span { font-size: 10px; }
-    .recent { padding: 6px 8px; }
-    .top { gap: 7px; }
-    .jump { gap: 5px; font-size: 10px; }
-    .jump .name { font-size: 11px; }
-    .hmeta .v { font-size: 12px; }
-    .title-block { flex-direction: column; gap: 0; }
-    .chart-head { flex-wrap: wrap; gap: 5px; }
-    .stats { grid-template-columns: repeat(2, 1fr); }
+    .acct-icon { width: 23px; height: 23px; }
+    .acct-meta { font-size: 10px; }
+    .mname { gap: 5px; }
+    .model-columns, .mrow { grid-template-columns: minmax(0,1fr) 38px 52px 62px; }
+    .sheet { left: 8px; right: 8px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { transition: none !important; animation: none !important; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  /* The menu-bar window and the live preview share this layout. */
+  html:not(.compact) .compact-action, .compact #modelPanel, .compact .detail-list,
+  .compact #detectedSources, .compact #footerInfo, .compact #btnFullLedger,
+  .compact.no-chart .hero > :not(.hero-body) { display: none; }
+  .compact .top { padding-block: 10px 8px; }
+  .compact .app-mark { width: 29px; height: 29px; }
+  .compact .range[data-r="all"] { display: flex; align-items: center; justify-content: center; gap: 4px; font-weight: 640; }
+  .compact .range[data-r="all"]:not(.active) { color: var(--accent); }
+  .compact .range svg, .total-period svg { width: 14px; height: 14px; }
+  .total-period { margin: 9px var(--pad) 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+  .total-period > span { color: var(--muted); }
+  .total-period [role="status"] { color: var(--accent); }
+  .total-period button { display: flex; gap: 3px; align-items: center; font-weight: 580; border-radius: 6px; padding: 3px 4px; margin: -3px -4px -3px 0; color: var(--accent); }
+  .total-period button:hover { background: var(--hover); }
+  .total-period button svg { width: 11px; height: 11px; }
+  .compact .hero { padding-top: 13px; }
+  .compact .total-period:not([hidden]) + .hero { padding-top: 8px; }
+  .compact .chart-head { margin: 12px 0 6px; }
+  .compact .hmeta { margin-top: 5px; }
+  .compact .activity-stack { margin-top: 11px; border-radius: 12px; }
+  .compact .recent, .compact .jump { min-height: 33px; padding-block: 6px; }
+  .compact .jump { border-radius: 0 0 12px 12px; }
+  .compact .recent[hidden] + .jump { border-radius: 12px; }
+  .compact .distribution { padding: 12px var(--pad) 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+  .compact .distribution-label, .plan-caption { font-size: 11px; font-weight: 540; color: var(--muted); }
+  .compact .scope-mix { flex: 1; margin: 0; height: 6px; }
+  .compact .scope-legend { width: 100%; gap: 0 13px; }
+  .compact .scope-legend button { min-height: 22px; }
+  .compact .scope-legend .other { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; }
+  .compact #codexAccountSection { padding: 9px 0 0; border: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; }
+  .compact .codex-accts-head { display: contents; }
+  .compact .acct-reset { grid-area: 1 / 3; }
+  .compact .acct-cols, .compact .acct-chips { grid-column: 1 / -1; }
+  .compact #codexAccountSection .acct-more { grid-area: 1 / 2; border: 0; }
+  .compact .quick-sources .acct-cols, .compact .quick-sources .acct-rolling, .compact .quick-sources .acct-share,
+  .compact .quick-sources .configured + span { display: none; }
+  .compact .quick-sources .acct-chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 4px 7px; overflow: visible; margin: 3px 0 0; padding: 0; }
+  .compact .quick-sources .acct-chip { display: block; padding-inline: 7px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+  .compact .quick-sources .acct-chip.active { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .compact .quick-sources .acct-chip:hover { box-shadow: inset 0 0 0 1px var(--good); }
+  .compact .quick-sources .acct-meta { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compact .quick-sources .acct-meta strong + * { margin-left: 5px; }
+  .compact #codexAccountSection .acct-cols { margin-top: 3px; }
+  .compact #codexAcctChips .acct-chip { padding-block: 3px; }
+  .compact #codexAccountSection .acct-more { padding-block: 5px; }
+  .compact #middleCard { border: 0; padding: 10px 0 0; }
+  .compact #middleCard.quota-only { padding: 4px 0; }
+  .compact .acct-quota { margin: 0; gap: 3px 12px; }
+  .compact .acct-quota strong { font-weight: 500; }
+  .plans { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px var(--pad) 0; }
+  .plan-item { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); cursor: help; }
+  .plan-item b { font-weight: 640; color: var(--text); }
+  .plan-item.done b { color: var(--good); }
+  .plan-item svg { width: 16px; height: 16px; transform: rotate(-90deg); }
+  .compact .footer { padding: 14px calc(var(--pad) - 3px) 13px; gap: 8px; }
+  .compact-action { height: 36px; display: flex; align-items: center; justify-content: center;
+    gap: 7px; padding: 0 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    background: var(--panel); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .compact-action svg { width: 16px; height: 16px; }
+  .compact-action:hover { background: var(--hover); color: var(--text); }
+  .compact-action:active { transform: translateY(1px); }
+  #openExplorer { flex: 1; color: var(--on-accent); background: var(--accent); box-shadow: none; }
+  #openExplorer:hover { filter: brightness(1.06); }
+  @media (max-width: 365px) {
+    .compact-action { padding: 0 9px; gap: 5px; font-size: 12px; }
+    .plans { gap: 6px 9px; }
   }
 </style>
+<script>
+  if (COMPACT) document.write('<link rel="stylesheet" href="cosmos.css">');
+</script>
 </head>
 <body>
   <header class="top">
-    <svg class="app-mark" aria-hidden="true" viewBox="0 0 256 256">
-      <defs><linearGradient id="markFill" x2="1" y2="1">
-        <stop stop-color="#5289ff"/><stop offset="1" stop-color="#a35fff"/>
-      </linearGradient></defs>
-      <rect x="4" y="4" width="248" height="248" rx="58" fill="url(#markFill)"/>
-      <path fill="white" d="M139 48h9l-12 60h46l-63 100h-9l12-66H76z"/>
-    </svg>
-    <div class="title-block">
-      <div class="title" id="appTitle">AI 编程用量</div>
-      <div class="status" id="updatedText"></div>
-    </div>
+    <span class="app-mark" id="appMark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" stroke="none" fill="currentColor" style="color:var(--on-accent)">
+        <rect width="24" height="24" rx="7.5" fill="var(--accent)"/>
+        <path d="M2 16.5 6.6 7H11l-4.6 9.5zm6.2 2L15 4.5h4.5l-6.8 14zm6.5-2 3-6.2H22l-3 6.2z"/>
+      </svg>
+    </span>
+    <h1 class="title" id="appTitle"></h1>
+    <label class="scope-picker">
+      <span id="scopeName"></span>
+      <svg class="symbol" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      <select id="scopeSelect" onchange="selectScope(this.value)"></select>
+    </label>
+    <div class="eyebrow" id="scopeCaption"></div>
+    <div class="status" id="updatedText"></div>
     <div class="actions">
       <button class="icon-btn" id="langBtn" onclick="toggleLang()">EN</button>
       <button class="icon-btn" id="refreshBtn" onclick="triggerRefresh()"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>
       <button class="icon-btn" id="gearBtn" onclick="toggleSettings()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </div>
   </header>
-
   <div class="notice" id="browserStatus" role="status" hidden></div>
-
   <div class="ranges" id="rangeBar"></div>
+  <div class="total-period" id="totalPeriod" hidden>
+    <span id="totalDate"></span>
+    <span id="totalPending" role="status" hidden></span>
+    <button type="button" id="totalSettings" onclick="openExplorerWindow('settings')">
+      <span id="totalSettingsLabel"></span>
+      <svg class="symbol" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>
+    </button>
+  </div>
 
-  <section class="panel hero tn">
-    <div class="hero-head">
-      <select id="scopeSelect" onchange="selectScope(this.value)"></select>
-      <div class="eyebrow" id="scopeCaption"></div>
-    </div>
+  <section class="hero">
     <div class="hero-body">
       <div class="hero-stat">
         <span id="tokensLabel"></span>
@@ -407,6 +483,33 @@
         <div class="cache-facts" id="cacheFacts"></div>
       </div>
     </div>
+    <div class="p-head chart-head">
+      <div class="p-title" id="chartTitle"></div>
+      <div class="tools">
+        <div class="pills" id="granPills"></div>
+        <div class="pills" id="metricPills">
+          <button class="pill active" data-m="tokens" aria-pressed="true" onclick="setChartMode('tokens')">Tokens</button>
+          <button class="pill" data-m="usd" aria-pressed="false" onclick="setChartMode('usd')">USD</button>
+        </div>
+        <div class="chart-kind">
+          <button id="viewTrend" aria-pressed="true" onclick="setChartView('trend')">
+            <svg viewBox="0 0 18 18" aria-hidden="true" style="stroke-width:2.3"><path d="M3 15V9m4 6V3m4 12V7m4 8v-5"/></svg>
+          </button>
+          <button id="viewGrid" aria-pressed="false" onclick="setChartView('grid')">
+            <svg viewBox="0 0 18 18" aria-hidden="true" style="stroke:none;fill:currentColor"><path d="M2 2h4v4H2zm5 0h4v4H7zm5 0h4v4h-4zM2 7h4v4H2zm5 0h4v4H7zm5 0h4v4h-4zM2 12h4v4H2zm5 0h4v4H7zm5 0h4v4h-4z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="heat" id="chartStage" onmouseleave="hideTooltip()">
+      <svg id="chartSvg" role="img"></svg>
+      <div class="tip" id="chartTooltip"></div>
+    </div>
+    <div class="scale" id="heatScale" hidden></div>
+    <div class="hmeta" id="heatMeta"></div>
+  </section>
+
+  <section class="activity-stack">
     <div class="recent" id="recentActivity" hidden>
       <span class="recent-window">
         <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M1 10h4l3-8 4 16 3-8h4"/></svg>
@@ -415,18 +518,6 @@
       <span id="recentTime"></span>
     </div>
     <button class="jump" type="button" id="latestCodex" hidden></button>
-    <div class="distribution" id="appDistribution">
-      <div class="distribution-label" id="shareLabel"></div>
-      <div class="scope-mix" id="scopeMix" aria-hidden="true"></div>
-      <div class="scope-legend" id="scopeLegend"></div>
-    </div>
-    <details class="basis" id="usageBasis" hidden>
-      <summary id="basisLabel"></summary>
-      <div class="note" id="codexInferredNote" hidden></div>
-      <div class="note" id="codexProfileNote" hidden></div>
-      <div class="note" id="codexEstimateNote" hidden></div>
-      <div class="note" id="priceNote" hidden></div>
-    </details>
   </section>
 
   <section class="panel tn" id="codexAccountSection" hidden>
@@ -441,37 +532,39 @@
     <button class="acct-more" type="button" id="acctMore" aria-controls="codexAcctChips" hidden></button>
   </section>
 
-  <section class="panel">
-    <div class="p-head chart-head">
-      <div class="p-title" id="chartTitle"></div>
-      <div class="tools">
-        <div class="pills" id="granPills"></div>
-        <div class="pills" id="metricPills">
-          <span class="pill active" data-m="tokens" onclick="setChartMode('tokens')">Tokens</span>
-          <span class="pill" data-m="usd" onclick="setChartMode('usd')">USD</span>
-        </div>
-      </div>
+  <div class="usage-summary">
+    <div class="distribution" id="appDistribution">
+      <div class="distribution-label" id="shareLabel"></div>
+      <div class="scope-mix" id="scopeMix" aria-hidden="true"></div>
+      <div class="scope-legend" id="scopeLegend"></div>
     </div>
-    <div class="hmeta" id="heatMeta"></div>
-    <div class="heat" id="chartStage" onmouseleave="hideTooltip()">
-      <svg id="chartSvg"></svg>
-      <div class="tip" id="chartTooltip"></div>
+    <section class="panel" id="middleCard" hidden></section>
+    <section class="plans" id="planStrip" hidden></section>
+  </div>
+  <section id="modelPanel">
+    <div class="p-head"><div class="p-title" id="modelTitle"></div><span class="p-side" id="modelCount"></span></div>
+    <div id="modelColumns" class="model-columns">
+      <span id="modelNameLabel"></span>
+      <button data-sort="steps" onclick="sortModels('steps')"></button>
+      <button data-sort="totalTokens" onclick="sortModels('totalTokens')"></button>
+      <button data-sort="actualUSD" onclick="sortModels('actualUSD')"></button>
     </div>
-    <div class="scale" id="heatScale"></div>
+    <div class="models" id="modelList"></div>
+  </section>
+  <div class="detail-list">
     <details class="token-details">
       <summary><span id="mixLabel"></span><span class="tn" id="mixTotal"></span></summary>
       <div class="meter" id="mixBar"></div>
       <div class="stats" id="mixStats"></div>
     </details>
-  </section>
-
-  <section class="panel" id="middleCard" hidden></section>
-
-  <section class="panel">
-    <div class="p-head"><div class="p-title" id="modelTitle"></div><span class="p-side" id="modelCount"></span></div>
-    <div class="models" id="modelList"></div>
-  </section>
-
+    <details class="basis" id="usageBasis" hidden>
+      <summary id="basisLabel"></summary>
+      <div class="note" id="codexInferredNote" hidden></div>
+      <div class="note" id="codexProfileNote" hidden></div>
+      <div class="note" id="codexEstimateNote" hidden></div>
+      <div class="note" id="priceNote" hidden></div>
+    </details>
+  </div>
   <details class="panel sources" id="detectedSources" hidden>
     <summary><span class="p-title" id="sourceTitle"></span><span class="p-side tn" id="sourceCount"></span></summary>
     <p class="note" id="sourceNote"></p>
@@ -479,6 +572,14 @@
   </details>
 
   <footer class="footer">
+    <button type="button" class="compact-action" id="openExplorer" onclick="openExplorerWindow('overview')">
+      <svg class="symbol" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 11v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4M12 3h5v5m0-5-8 8"/></svg>
+      <span id="openExplorerLabel"></span>
+    </button>
+    <button type="button" class="compact-action" id="personalize" onclick="openExplorerWindow('settings')">
+      <svg class="symbol" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h3m4 0h9M2 14h9m4 0h3"/><circle cx="7" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>
+      <span id="personalizeLabel"></span>
+    </button>
     <span id="footerInfo"></span>
     <button class="link" id="btnFullLedger" onclick="postAction('openReport')"></button>
   </footer>
@@ -513,16 +614,20 @@
   let CURRENT_RANGE = 'today';
   let CHART_GRAN = 'today_15m';
   let CHART_MODE = 'tokens';
+  let CHART_VIEW = localStorage.getItem('agy_chart_view') === 'grid' ? 'grid' : 'trend';
   let BAR_STYLE = 'compact_month';
   let BAR_SCOPE = 'all';
-  const IS_MACOS_WEBKIT = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bridge);
+  const IS_MACOS_WEBKIT = PREVIEW || Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bridge);
   let LANG = localStorage.getItem('agy_lang') || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
   let CHART_POINTS = [];
   let CELLS = [];
   let HEAT_W = 0;
   const RANGES = ['today', '24h', '7d', 'month', 'all'];
   const SCOPES = ['all', 'agy', 'claude', 'codex', 'gemini', 'dsh', 'xai'];
-  const APP_COLORS = { all: '#8090ff', agy: '#5b8cff', claude: '#ff8a3d', codex: '#22c993', gemini: '#ef75b6', dsh: '#a07bff', xai: '#22c3c3' };
+  let PREFS = null;
+  const APP_COLORS = COMPACT
+    ? { other:'var(--faint)', all:'var(--accent)', agy:'var(--blue)', claude:'var(--orange)', codex:'var(--good)', gemini:'var(--lav)', dsh:'var(--bar-mid)', xai:'#7bc7d8' }
+    : { other: 'var(--faint)', all: '#8090ff', agy: '#5b8cff', claude: '#f59b65', codex: 'var(--good)', gemini: '#a995fc', dsh: '#a07bff', xai: '#22c3c3' };
   const CLIENT_LABELS = new Map([
     ['codex', 'Codex'], ['claude', 'Claude Code'], ['gemini', 'Gemini CLI'], ['agy', 'Antigravity'],
     ['dsh', 'DeepSeek'], ['cursor', 'Cursor'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic'],
@@ -541,7 +646,14 @@
 
   const I18N = {
     zh: {
-      appTitle: 'AI 编程用量', settingsTitle: '设置',
+      openExplorerLabel: '打开完整看板', personalizeLabel: '个性化', monthPayback: '本月回本',
+      allPlans: 'Codex 订阅合计', planHelp: '本月等效金额 / 订阅费', other: '其他',
+      filteredHelp: '全平台总数包含已隐藏的平台。个性化设置仅影响展示。',
+      appTitle: 'AI 编程用量',
+      plotTotal: '图内小计', totalTab: '总计', totalLabel: '累计', totalPeriod: date => date ? `自 ${date} 起` : '全部记录',
+      totalSettings: '设置起始日', totalLoading: '正在重新计算总计…', totalPreview: '预览 · 保存后重新计算',
+      trend: '用量趋势', grid: '活动热图', noChart: '此区间暂无分时用量', modelName: '模型',
+      grouped: n => `每柱最多 ${n} 天`, columns: { steps: '步数', totalTokens: 'Tokens', actualUSD: '等效金额' }, settingsTitle: '设置',
       spSecMenu: '偏好', lblLangRow: '界面语言', lblAutostart: '登录时自动启动',
       lblBarScope: '状态栏统计源', lblBarStyle: '状态栏样式', lblShowDock: '在程序坞显示',
       barStyles: { compact_month: '本月金额', compact_today: '今日金额', compact_24h: '24h 金额', today_month: '日 + 月双显', icon_only: '仅显示图标' },
@@ -567,7 +679,7 @@
       hitHelp: '命中率按缓存读取量占全部输入的比例计算，缓存写入不算命中。',
       codexProfileNote: (days, tokens, usd) => `含 OpenAI 官网补录 ${days} 天 · ${tokens} Token · 等效 $${usd}`,
       heatTitle: rg => `${rg} · 活动分布`,
-      peak: '峰值时段', active: '活跃时段', cumTok: '区间累计', cumUsd: '区间费用',
+      peak: '峰值', active: '活跃', cumTok: '累计', cumUsd: '累计',
       less: '少', more: '多', upcoming: '未到时段',
       uncachedPrice: v => `无缓存标价 $${v}`,
       savedPct: p => `缓存节省 <b>${p}%</b>`,
@@ -588,7 +700,7 @@
       subFootLeft: (left, sub) => `再消耗 $${left} 即追平 $${sub} 月费（另有 Gemini Task 独立云端池）`,
       archiveTitle: sc => `${sc} 本地累计归档`,
       archiveFoot: (cnt, tok, unc) => `共归档 ${cnt} 个历史会话 · 累计 ${tok} Tokens（无缓存标价 $${unc}）`,
-      modelTitle: (sc, rg) => `${sc} · ${rg}分模型`,
+      modelTitle: (sc, rg) => `${sc} · ${rg}模型用量`,
       modelCount: n => `${n} 个模型`,
       stepUnit: n => `${n} 步`,
       fbBadge: '估算',
@@ -614,7 +726,14 @@
       ttTotal: '时段小计', ttCached: '缓存读写', ttUncached: '未缓存输入', ttOutput: '输出/思考', ttCum: '区间累计'
     },
     en: {
-      appTitle: 'AI Coding Usage', settingsTitle: 'Settings',
+      openExplorerLabel: 'Open full dashboard', personalizeLabel: 'Customize', monthPayback: 'Monthly payoff',
+      allPlans: 'Codex plans', planHelp: 'Monthly API value / subscription fee', other: 'Other',
+      filteredHelp: 'All apps includes hidden apps. Display preferences do not change totals.',
+      appTitle: 'AI Coding Usage',
+      plotTotal: 'Shown', totalTab: 'Total', totalLabel: 'Total', totalPeriod: date => date ? `Since ${date}` : 'All time',
+      totalSettings: 'Set start date', totalLoading: 'Updating totals…', totalPreview: 'Preview · Updates after saving',
+      trend: 'Usage trend', grid: 'Heatmap', noChart: 'No activity in this window', modelName: 'Model',
+      grouped: n => `Up to ${n} days/bar`, columns: { steps: 'Steps', totalTokens: 'Tokens', actualUSD: 'Value' }, settingsTitle: 'Settings',
       spSecMenu: 'Preferences', lblLangRow: 'Language', lblAutostart: 'Launch at login',
       lblBarScope: 'Menu bar source', lblBarStyle: 'Menu bar style', lblShowDock: 'Show in Dock',
       barStyles: { compact_month: 'Month spend', compact_today: 'Today spend', compact_24h: '24h spend', today_month: 'Today + Month', icon_only: 'Icon only' },
@@ -640,11 +759,11 @@
       hitHelp: 'Cache reads as a share of all input tokens. Cache writes count as input only.',
       codexProfileNote: (days, tokens, usd) => `OpenAI profile · ${days} ${days === 1 ? 'day' : 'days'} · ${tokens} tokens · $${usd} equivalent`,
       heatTitle: rg => `${rg} · Activity`,
-      peak: 'Peak slot', active: 'Active slots', cumTok: 'Window total', cumUsd: 'Window spend',
+      peak: 'Peak', active: 'Active', cumTok: 'Total', cumUsd: 'Total',
       less: 'Less', more: 'More', upcoming: 'Upcoming',
       uncachedPrice: v => `Uncached list $${v}`,
-      savedPct: p => `Cache savings <b>${p}%</b>`,
-      convSteps: (c, s) => `${c} chats · ${s} steps`,
+      savedPct: p => `${COMPACT ? 'Saved' : 'Cache savings'} <b>${p}%</b>`,
+      convSteps: (c, s) => `${c} ${c === 1 ? 'chat' : 'chats'} · ${s} ${s === 1 ? 'step' : 'steps'}`,
       updatedSub: (p, t) => `Prices ${p || 'offline'} · Data ${t}`,
       pricingHint: 'Today uses the latest synced rates. Past days keep their saved rates.',
       heroTitle: 'API equivalent', tokensLabel: rg => `${rg} · Tokens`,
@@ -694,21 +813,6 @@
   function escapeHtml(v) {
     return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   }
-  const urlToken = new URLSearchParams(location.hash.slice(1)).get('key');
-  if (urlToken) {
-    sessionStorage.setItem('usageHubKey', urlToken);
-    history.replaceState(null, '', location.pathname);
-  }
-  const hubToken = sessionStorage.getItem('usageHubKey');
-
-  async function request(path, method = 'GET', body) {
-    const response = await fetch(path, {
-      method, body, headers: { Authorization: 'Bearer ' + hubToken },
-    });
-    if (!response.ok) throw new Error(await response.text());
-    return response;
-  }
-
   function showStatus(text, error = false) {
     const status = $('browserStatus');
     status.dataset.error = String(error);
@@ -716,115 +820,28 @@
     status.hidden = !text;
   }
 
-  function reportError(error) {
-    showStatus(T().offline + ' · ' + error.message, true);
-  }
-
-  let refreshTask = null;
-  async function refreshHost(force = false, interactive = true) {
-    while (refreshTask) {
-      if (!interactive) return;
-      await refreshTask;
-    }
-    refreshTask = (async () => {
-      try {
-        const response = await request('/api/usage' + (force ? '?sync=1' : ''), 'POST');
-        window.updateDashboard(await response.json());
-        if (interactive || $('browserStatus').dataset.error === 'true') showStatus('');
-      } catch (error) {
-        if (interactive || !DATA) reportError(error);
-      }
-    })();
-    try {
-      await refreshTask;
-    } finally {
-      refreshTask = null;
-    }
-  }
-
-  const csvImporter = document.createElement('input');
-  csvImporter.type = 'file';
-  csvImporter.accept = '.csv,text/csv';
-  csvImporter.hidden = true;
-  document.body.append(csvImporter);
-  csvImporter.addEventListener('change', async () => {
-    const file = csvImporter.files[0];
-    if (!file) return;
-    csvImporter.value = '';
-    try {
-      const response = await request('/api/import', 'POST', file);
-      const result = await response.json();
-      await refreshHost();
-      showStatus(T().imported(result));
-    } catch (error) {
-      reportError(error);
-    }
-  });
-
-  async function openReport(anchor) {
-    const tab = window.open('about:blank', '_blank');
-    try {
-      const response = await request('/api/report');
-      const url = URL.createObjectURL(await response.blob());
-      if (tab) {
-        tab.opener = null;
-        tab.location.replace(url + anchor);
-      } else {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'usage_report.html';
-        link.click();
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 120000);
-    } catch (error) {
-      if (tab) tab.close();
-      throw error;
-    }
-  }
-
-  async function downloadPricing() {
-    const response = await request('/api/pricing');
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'pricing.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 120000);
-  }
-
   let lastHeight = 0;
   function reportDashboardHeight() {
     if (!IS_MACOS_WEBKIT) return;
     const sheet = $('settingsPopover');
-    const sheetH = sheet.classList.contains('open') ? sheet.offsetTop + sheet.offsetHeight + 14 : 0;
+    const sheetH = sheet.classList.contains('open') ? sheet.offsetTop + sheet.scrollHeight + 14 : 0;
     const h = Math.ceil(Math.max(document.body.getBoundingClientRect().height, sheetH));
-    if (h !== lastHeight) { lastHeight = h; postAction('dashboardHeight', h); }
+    if (h === lastHeight) return;
+    lastHeight = h;
+    if (PREVIEW) {
+      window.parent.postMessage({ type: 'auh-height', height: h }, location.protocol === 'http:' ? location.origin : '*');
+      return;
+    }
+    postAction('dashboardHeight', h);
   }
 
   async function postAction(action, value) {
+    if (PREVIEW) return;
     if (IS_MACOS_WEBKIT) {
       window.webkit.messageHandlers.bridge.postMessage({ action, value: value ?? null });
       return;
     }
-    try {
-      if (action === 'refresh') return await refreshHost();
-      if (action === 'syncOpenRouter') return await refreshHost(true);
-      if (action === 'importXaiCsv') return csvImporter.click();
-      if (action === 'openReport') return await openReport('');
-      if (action === 'openXaiEvents') return await openReport('#xai-events');
-      if (action === 'openPricing') return await downloadPricing();
-      if (action === 'setLaunchAtLogin') {
-        await request('/api/autostart', 'POST', JSON.stringify(Boolean(value)));
-        return await refreshHost();
-      }
-      if (action === 'quit') {
-        await request('/api/quit', 'POST');
-        document.body.textContent = T().quit;
-      }
-    } catch (error) {
-      if (action === 'setLaunchAtLogin') $('launchToggle').checked = !!DATA?.launchAtLogin;
-      reportError(error);
-    }
+    return window.AUHDesktop?.post(action, value);
   }
   function fmtCompact(n) {
     n = num(n);
@@ -845,46 +862,88 @@
     $('settingsPopover').classList.toggle('open', open);
     $('backdrop').classList.toggle('open', open);
     $('gearBtn').classList.toggle('active', open);
+    $('gearBtn').setAttribute('aria-expanded', String(open));
+    if (open) $('settingsPopover').scrollTop = 0;
     reportDashboardHeight();
   }
   function closeSettings() {
     $('settingsPopover').classList.remove('open');
     $('backdrop').classList.remove('open');
     $('gearBtn').classList.remove('active');
+    $('gearBtn').setAttribute('aria-expanded', 'false');
     reportDashboardHeight();
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
 
   function setLangExplicit(l) {
     LANG = l;
-    localStorage.setItem('agy_lang', LANG);
-    if (IS_MACOS_WEBKIT) postAction('setLang', LANG);
+    if (!PREVIEW) localStorage.setItem('agy_lang', LANG);
+    postAction('setLang', LANG);
     applyStaticTranslations();
     render();
   }
   function toggleLang() { setLangExplicit(LANG === 'zh' ? 'en' : 'zh'); }
 
+  function compactTotal() { return COMPACT && CURRENT_RANGE === 'all'; }
+  function totalPending() { return compactTotal() && (DATA?.totalFrom || '') !== PREFS.totalFrom; }
+  function rangeValues(scope) {
+    if (totalPending()) return {};
+    return scope?.ranges?.[CURRENT_RANGE] || {};
+  }
   function buildRanges() {
     const t = T();
+    const calendar = '<svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v15H4zM8 3v4m8-4v4M4 10h16"/></svg>';
     $('rangeBar').innerHTML = `<div class="rthumb" id="rangeThumb" style="--i:${RANGES.indexOf(CURRENT_RANGE)}"></div>` +
-      RANGES.map(r => `<button type="button" class="range${r === CURRENT_RANGE ? ' active' : ''}" data-r="${r}" aria-pressed="${r === CURRENT_RANGE}" onclick="selectRange('${r}')">${t.ranges[r]}</button>`).join('');
+      RANGES.map(r => `<button type="button" class="range${r === CURRENT_RANGE ? ' active' : ''}" data-r="${r}" aria-pressed="${r === CURRENT_RANGE}" onclick="selectRange('${r}')">${COMPACT && r === 'all' ? calendar + t.totalTab : t.ranges[r]}</button>`).join('');
+    if (COMPACT) $('rangeBar').querySelector('[data-r="all"]').title = t.totalPeriod(PREFS.totalFrom);
+  }
+
+  function syncPreferences() {
+    if (!COMPACT) return;
+    const prefs = AUHPrefs.normalize(window.AUH_PREFS, DATA);
+    PREFS = prefs;
+    AUHPrefs.applyGlass(prefs.glass);
+    document.documentElement.classList.toggle('no-chart', !prefs.showChart);
+    if (CURRENT_SCOPE !== 'all' && !prefs.platforms.includes(CURRENT_SCOPE)) {
+      CURRENT_SCOPE = CURRENT_CODEX_ACCOUNT = 'all';
+      ACCOUNTS_EXPANDED = false;
+    }
+  }
+
+  window.applyPreferences = raw => {
+    if (!COMPACT) return;
+    window.AUH_PREFS = raw;
+    syncPreferences();
+    applyStaticTranslations();
+    render();
+  };
+
+  function openExplorerWindow(section) {
+    postAction('openExplorer', { scope: CURRENT_SCOPE, account: CURRENT_CODEX_ACCOUNT,
+      range: CURRENT_RANGE, gran: CHART_GRAN, metric: CHART_MODE, view: CHART_VIEW, section });
   }
 
   function renderDistribution() {
     const t = T();
     const scopes = DATA.scopes;
-    const rangeOf = key => scopes[key]?.ranges?.[CURRENT_RANGE] || {};
+    const rangeOf = key => rangeValues(scopes[key]);
     const total = rangeOf('all');
     const byTokens = num(total.actualUSD) <= 0 && num(total.totalTokens) > 0;
     const field = byTokens ? 'totalTokens' : 'actualUSD';
     const denominator = num(total[field]);
-    const entries = SCOPES.slice(1).map(key => {
+    let entries = SCOPES.slice(1).map(key => {
       const range = rangeOf(key);
       return { key, range, amount: num(range[field]) };
     }).filter(entry => entry.amount > 0 && denominator > 0)
       .sort((a, b) => b.amount - a.amount);
 
+    if (COMPACT) {
+      const hidden = entries.filter(row => !PREFS.platforms.includes(row.key));
+      entries = entries.filter(row => PREFS.platforms.includes(row.key));
+      if (hidden.length) entries.push({ key: 'other', amount: hidden.reduce((n, row) => n + row.amount, 0) });
+    }
     $('scopeSelect').value = CURRENT_SCOPE;
+    $('scopeName').textContent = t.scopes[CURRENT_SCOPE];
     $('shareLabel').textContent = byTokens ? t.tokenShare : t.costShare;
     $('scopeMix').innerHTML = entries.map(({ key, amount }) =>
       `<i style="flex:${amount} 1 0;background:${APP_COLORS[key]}"></i>`
@@ -892,6 +951,7 @@
     $('scopeLegend').innerHTML = entries.map(({ key, range, amount }) => {
       const percent = 100 * amount / denominator;
       const label = percent < 0.5 ? '&lt;1%' : Math.round(percent) + '%';
+      if (key === 'other') return `<span class="other" title="${t.filteredHelp}"><i style="background:${APP_COLORS.other}"></i>${t.other} <b>${label}</b></span>`;
       const value = apiValue(range.actualUSD, num(range.steps), num(range.unpricedSteps));
       const title = `${t.scopes[key]} · ${value} · ${fmtCompact(range.totalTokens)} Tokens`;
       return `<button type="button" data-s="${key}" aria-pressed="${CURRENT_SCOPE === key}" title="${escapeHtml(title)}" onclick="selectScope(CURRENT_SCOPE === '${key}' ? 'all' : '${key}')">
@@ -907,11 +967,19 @@
     document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
     $('refreshBtn').title = t.refresh;
     $('gearBtn').title = t.settingsTitle;
+    $('viewTrend').title = t.trend;
+    $('viewGrid').title = t.grid;
+    $('settingsPopover').querySelector('button').title = LANG === 'zh' ? '关闭' : 'Close';
+    document.querySelectorAll('.icon-btn[title], .chart-kind button').forEach(el => el.setAttribute('aria-label', el.title));
     $('langBtn').textContent = LANG === 'zh' ? 'EN' : '中文';
     $('lopt_zh').classList.toggle('active', LANG === 'zh');
     $('lopt_en').classList.toggle('active', LANG === 'en');
     ['appTitle', 'settingsTitle', 'spSecMenu', 'lblLangRow', 'lblAutostart', 'lblBarScope', 'lblBarStyle', 'lblShowDock',
      'spSecData', 'actSyncOR', 'actEditPricing', 'actOpenReport', 'actQuit', 'btnFullLedger'].forEach(id => { if ($(id)) $(id).textContent = t[id]; });
+    if (DESKTOP) {
+      $('actEditPricing').textContent = LANG === 'zh' ? '下载本地价格表' : 'Download local pricing';
+      $('spSecMenu').textContent = LANG === 'zh' ? '应用' : 'Application';
+    }
     const barScopeEl = $('barScopeSelect');
     if (barScopeEl && barScopeEl.dataset.lang !== LANG) {
       barScopeEl.innerHTML = SCOPES.map(k => `<option value="${k}">${t.scopes[k]}</option>`).join('');
@@ -926,11 +994,19 @@
     if (barStyleEl) barStyleEl.value = BAR_STYLE;
     buildRanges();
     const picker = $('scopeSelect');
-    if (picker.dataset.lang !== LANG) {
-      picker.innerHTML = SCOPES.map(key => `<option value="${key}">${t.scopes[key]}</option>`).join('');
-      picker.dataset.lang = LANG;
+    const options = COMPACT ? ['all', ...PREFS.platforms] : SCOPES;
+    if (COMPACT) {
+      $('openExplorerLabel').textContent = t.openExplorerLabel;
+      $('personalizeLabel').textContent = t.personalizeLabel;
+      picker.title = options.length < SCOPES.length ? t.filteredHelp : t.scopeLabel;
+    }
+    const optionsKey = LANG + options.join(',');
+    if (picker.dataset.options !== optionsKey) {
+      picker.innerHTML = options.map(key => `<option value="${key}">${t.scopes[key]}</option>`).join('');
+      picker.dataset.options = optionsKey;
     }
     picker.value = CURRENT_SCOPE;
+    $('scopeName').textContent = t.scopes[CURRENT_SCOPE];
     picker.setAttribute('aria-label', t.scopeLabel);
   }
 
@@ -1018,13 +1094,13 @@
       CURRENT_CODEX_ACCOUNT = 'all';
     }
     const t = T();
-    const total = DATA.scopes.codex?.ranges?.[CURRENT_RANGE] || {};
+    const total = rangeValues(DATA.scopes.codex);
     const byTokens = num(total.actualUSD) <= 0 && num(total.totalTokens) > 0;
     const field = byTokens ? 'totalTokens' : 'actualUSD';
     const denom = num(total[field]);
     const items = accounts.map(acct => {
       const scope = scopes[acct.key] || {};
-      const range = scope.ranges?.[CURRENT_RANGE] || {};
+      const range = rangeValues(scope);
       const activity = scope.activity || {};
       const at = validEventTime(activity.lastAt) ? activity.lastAt : 0;
       return { acct, range, activity, at, amount: num(range[field]), selected: acct.key === CURRENT_CODEX_ACCOUNT };
@@ -1033,7 +1109,8 @@
     const latest = items.filter(x => x.at && x.at === latestAt);
     const latestItem = latest.length === 1 ? latest[0] : null;
     // The latest event and the switcher's configuration can belong to different keys.
-    jump.hidden = CURRENT_SCOPE !== 'all' || !latest.length;
+    jump.hidden = CURRENT_SCOPE !== 'all' || !latest.length ||
+      (COMPACT && (!PREFS.showSource || !PREFS.platforms.includes('codex')));
     jump.replaceChildren();
     jump.removeAttribute('title');
     delete jump.dataset.target;
@@ -1067,11 +1144,13 @@
       return 3;
     }
     items.sort((a, b) => rank(a) - rank(b) || b.at - a.at || b.amount - a.amount);
-    const limit = Math.max(3, items.filter(x => rank(x) < 3).length);
+    const limit = Math.max(COMPACT ? 2 : 3, items.filter(x => rank(x) < 3).length);
     const more = $('acctMore');
-    more.hidden = items.length <= limit;
+    sec.classList.toggle('quick-sources', COMPACT && !ACCOUNTS_EXPANDED);
+    more.hidden = !COMPACT && items.length <= limit;
     more.setAttribute('aria-expanded', String(ACCOUNTS_EXPANDED));
-    more.textContent = ACCOUNTS_EXPANDED ? t.acctLess : t.acctMore(Math.max(0, items.length - limit));
+    more.textContent = ACCOUNTS_EXPANDED ? t.acctLess :
+      COMPACT && items.length <= limit ? (LANG === 'zh' ? '展开明细' : 'Details') : t.acctMore(Math.max(0, items.length - limit));
     const visible = ACCOUNTS_EXPANDED ? items : items.slice(0, limit);
     const html = visible.map(item => {
       const { acct, at, range, activity, amount, selected } = item;
@@ -1084,7 +1163,7 @@
       const amount5m = Number.isFinite(activity.tokens5m) ? fmtCompact(activity.tokens5m) : '—';
       const extra = num(range.inferredTokens) ? t.inferred(fmtCompact(range.inferredTokens)) : '';
       const quota = quotaDetails(acct, t).join(' · ').replace(/<\/?b>/g, '');
-      const tip = [codexAcctLabel(acct), apiValue(range.actualUSD, range.steps, range.unpricedSteps),
+      const tip = totalPending() ? codexAcctLabel(acct) : [codexAcctLabel(acct), apiValue(range.actualUSD, range.steps, range.unpricedSteps),
         fmtCompact(range.totalTokens) + ' Tokens', t.convSteps(num(range.conversationCount), num(range.steps)),
         extra, quota && t.quota + ' · ' + quota, at && new Date(at * 1000).toLocaleString(LANG), acct.isActive && t.switchHelp].filter(Boolean).join(' · ');
       return `<button type="button" class="acct-chip acct-row${selected ? ' active' : ''}" title="${escapeHtml(tip)}" data-account="${escapeHtml(acct.key)}" aria-pressed="${selected}">
@@ -1109,9 +1188,15 @@
     render();
   }
   function rebuildGranPills() {
-    const opts = RANGE_GRAN_OPTIONS[CURRENT_RANGE] || RANGE_GRAN_OPTIONS.month;
+    let opts = RANGE_GRAN_OPTIONS[CURRENT_RANGE] || RANGE_GRAN_OPTIONS.month;
+    if (compactTotal() && DATA?.scopes) {
+      // The engine retains a shorter daily series than the headline total can cover.
+      const days = totalPending() ? 0 : currentSlice().scObj.charts?.all_1d?.length || 0;
+      opts = [...(days > 30 ? [opts[0]] : []), { key: 'all_1d', label: days ? days + 'D' : '1D' }];
+    }
     if (!opts.some(o => o.key === CHART_GRAN)) CHART_GRAN = DEFAULT_GRAN_BY_RANGE[CURRENT_RANGE] || opts[0].key;
-    $('granPills').innerHTML = opts.map(o => `<span class="pill${o.key === CHART_GRAN ? ' active' : ''}" onclick="setGran('${o.key}')">${o.label}</span>`).join('');
+    const html = opts.map(o => `<button class="pill${o.key === CHART_GRAN ? ' active' : ''}" aria-pressed="${o.key === CHART_GRAN}" onclick="setGran('${o.key}')">${o.label}</button>`).join('');
+    if ($('granPills').innerHTML !== html) $('granPills').innerHTML = html;
   }
   function selectRange(r) {
     CURRENT_RANGE = r;
@@ -1129,15 +1214,20 @@
   function setGran(g) { CHART_GRAN = g; rebuildGranPills(); renderChart(); }
   function setChartMode(m) {
     CHART_MODE = m;
-    document.querySelectorAll('#metricPills .pill').forEach(el => el.classList.toggle('active', el.dataset.m === m));
+    document.querySelectorAll('#metricPills .pill').forEach(el => {
+      el.classList.toggle('active', el.dataset.m === m);
+      el.setAttribute('aria-pressed', String(el.dataset.m === m));
+    });
     renderChart();
   }
 
   window.updateDashboard = function (payload, barStyle, showInDock, isOccluded, barScope, savedLang) {
     DATA = payload;
+    syncPreferences();
+    if (IS_MACOS_WEBKIT) showStatus('');
     if (barStyle) BAR_STYLE = barStyle;
     if (barScope) BAR_SCOPE = barScope;
-    if (savedLang && (savedLang === 'zh' || savedLang === 'en') && !localStorage.getItem('agy_lang')) LANG = savedLang;
+    if (savedLang === 'zh' || savedLang === 'en') LANG = savedLang;
     applyStaticTranslations();
     $('launchToggle').checked = !!payload.launchAtLogin;
     if ($('dockToggle') && showInDock !== undefined) $('dockToggle').checked = !!showInDock;
@@ -1146,19 +1236,16 @@
   };
 
   function currentSlice() {
-    if (CURRENT_SCOPE === 'codex' && CURRENT_CODEX_ACCOUNT !== 'all' && DATA.codexAccountScopes && DATA.codexAccountScopes[CURRENT_CODEX_ACCOUNT]) {
-      const scObj = DATA.codexAccountScopes[CURRENT_CODEX_ACCOUNT];
-      const ranges = scObj.ranges || {};
-      return { scObj, s: ranges[CURRENT_RANGE] || ranges.month || {} };
-    }
-    const scObj = DATA.scopes[CURRENT_SCOPE] || DATA.scopes.all;
-    const ranges = scObj.ranges || {};
-    return { scObj, s: ranges[CURRENT_RANGE] || ranges.month || {} };
+    const account = CURRENT_SCOPE === 'codex' && CURRENT_CODEX_ACCOUNT !== 'all' && DATA.codexAccountScopes?.[CURRENT_CODEX_ACCOUNT];
+    const scObj = account || DATA.scopes[CURRENT_SCOPE] || (COMPACT ? {} : DATA.scopes.all);
+    // The month and unbounded daily history must never substitute for a filtered total.
+    const s = compactTotal() ? rangeValues(scObj) : scObj.ranges?.[CURRENT_RANGE] || scObj.ranges?.month || {};
+    return { scObj, s };
   }
 
   function renderActivity(t, activity) {
     const row = $('recentActivity');
-    row.hidden = !activity || !Number.isFinite(DATA.asOf) || !Number.isFinite(activity.tokens5m);
+    row.hidden = (COMPACT && !PREFS.showRecent) || !activity || !Number.isFinite(DATA.asOf) || !Number.isFinite(activity.tokens5m);
     if (row.hidden) return;
     const { tokens5m, lastAt } = activity;
     row.title = t.recentHelp;
@@ -1183,23 +1270,43 @@
       : new Intl.RelativeTimeFormat(LANG, { style: 'short' }).format(-Math.floor(age / seconds), unit);
   }
 
+  function fitAmounts() {
+    for (const el of [$('heroTokens'), $('heroUSD')]) {
+      el.style.fontSize = '';
+      if (el.clientWidth && el.scrollWidth > el.clientWidth) {
+        el.style.fontSize = Math.floor(parseFloat(getComputedStyle(el).fontSize) * el.clientWidth / el.scrollWidth) + 'px';
+      }
+    }
+  }
+
   function render() {
     if (!DATA || !DATA.scopes) return;
     const t = T();
+    document.body.classList.add('ready');
     renderDistribution();
     renderCodexAccounts();
-    renderDetectedSources(t);
+    if (!COMPACT) renderDetectedSources(t);
     const { scObj, s } = currentSlice();
     renderActivity(t, scObj.activity);
     const activeCodexAcct = (CURRENT_SCOPE === 'codex' && CURRENT_CODEX_ACCOUNT !== 'all') ? codexAcctMeta(CURRENT_CODEX_ACCOUNT) : null;
     const scLabel = activeCodexAcct
       ? `${t.scopes.codex} · ${codexAcctLabel(activeCodexAcct)}`
       : (t.scopes[CURRENT_SCOPE] || CURRENT_SCOPE);
-    const rgLabel = t.rangeLong[CURRENT_RANGE];
+    const pending = totalPending();
+    const rgLabel = compactTotal() ? t.totalLabel : t.rangeLong[CURRENT_RANGE];
+    $('totalPeriod').hidden = !compactTotal();
+    if (compactTotal()) {
+      $('totalDate').textContent = t.totalPeriod(PREFS.totalFrom);
+      $('totalSettingsLabel').textContent = t.totalSettings;
+      $('totalSettings').hidden = pending;
+      $('totalPending').hidden = !pending;
+      $('totalPending').textContent = pending ? (PREVIEW ? t.totalPreview : t.totalLoading) : '';
+    }
 
     const up = $('updatedText');
     const updated = DATA.updatedAt || '';
     up.textContent = updated ? t.updatedTime(updated) : '';
+    $('scopeName').title = updated ? t.updatedTime(updated) : '';
     up.title = t.updatedSub(DATA.orSyncedAt, updated) + '\n' + t.pricingHint;
 
     const steps = num(s.steps), unpriced = num(s.unpricedSteps);
@@ -1208,11 +1315,9 @@
     $('tokensLabel').textContent = t.tokensLabel(rgLabel);
     $('scopeCaption').textContent = activeCodexAcct ? codexAcctLabel(activeCodexAcct) : CURRENT_SCOPE === 'codex' ? t.codexAcctAll : '';
     $('scopeCaption').title = $('scopeCaption').textContent;
-    $('appDistribution').hidden = CURRENT_SCOPE === 'codex';
+    $('appDistribution').hidden = COMPACT ? pending || CURRENT_SCOPE !== 'all' || !PREFS.showMix : CURRENT_SCOPE === 'codex';
     const usd = num(s.actualUSD);
-    $('heroUSD').classList.toggle('wide', usd >= 1e5 && usd < 1e6);
-    $('heroUSD').classList.toggle('extra-wide', usd >= 1e6);
-    if (noQuotes) {
+    if (noQuotes || pending) {
       $('heroUSD').innerHTML = '<span class="int">—</span>';
     } else {
       const [i, d] = usd.toFixed(2).split('.');
@@ -1231,9 +1336,15 @@
       cacheFacts.push(`<span title="${t.hitHelp}">${t.cacheHit(Math.round(cr / inputTotal * 100))}</span>`);
     }
     $('cacheFacts').innerHTML = cacheFacts.join('');
-    $('heroTokens').innerHTML = fmtCompact(total).replace(/([KMB])$/, '<span class="unit">$1</span>');
-    $('heroTokens').title = total.toLocaleString(LANG);
-    $('heroFacts').textContent = CURRENT_SCOPE === 'xai' ? t.xaiRecords(steps) : t.convSteps(num(s.conversationCount), steps);
+    $('heroTokens').innerHTML = pending ? '—' : fmtCompact(total).replace(/([KMB])$/, '<span class="unit">$1</span>');
+    $('heroTokens').title = pending ? '' : total.toLocaleString(LANG);
+    $('heroFacts').textContent = pending ? '' : CURRENT_SCOPE === 'xai' ? t.xaiRecords(steps) : t.convSteps(num(s.conversationCount), steps);
+    fitAmounts();
+    if (COMPACT) {
+      renderCompact(t, s, scObj, scLabel, activeCodexAcct);
+      renderChart();
+      return;
+    }
     const price = $('priceNote');
     price.hidden = !(unpriced || num(s.uncachedUSD) > 0);
     price.textContent = noQuotes ? t.unpriced(unpriced) : t.uncachedPrice(num(s.uncachedUSD).toFixed(2)) + (unpriced ? ' · ' + t.unpriced(unpriced) : '');
@@ -1270,6 +1381,38 @@
     const breakdown = SCOPES.slice(1).filter(key => num(counts[key]) > 0).map(key =>
       t.scopeTabs[key] + '\u00a0' + (key === 'xai' ? t.xaiRecords(num(counts[key])) : num(counts[key])));
     $('footerInfo').textContent = [t.footerSummary(num(DATA.totalConversations)), ...breakdown].join(' · ');
+  }
+
+  function renderCompact(t, s, scObj, scLabel, acct) {
+    document.querySelector('.activity-stack').hidden = $('recentActivity').hidden && $('latestCodex').hidden;
+    const mid = $('middleCard'), quota = quotaDetails(acct, t);
+    mid.classList.toggle('quota-only', CURRENT_SCOPE !== 'xai');
+    if (CURRENT_SCOPE === 'xai') renderMiddle(t, s, scObj, scLabel);
+    else {
+      mid.hidden = !quota.length;
+      mid.innerHTML = quota.length ? `<div class="acct-quota"><strong>${t.quota}</strong>${quota.map(q => `<span>${q}</span>`).join('')}</div>` : '';
+    }
+    const strip = $('planStrip');
+    const eligible = PREFS.showPayback && (!acct || (acct.kind === 'account' && !acct.unresolved));
+    const plans = eligible ? AUHPrefs.plans(PREFS, DATA).filter(({key}) =>
+      PREFS.platforms.includes(key) && (CURRENT_SCOPE === 'all' || key === CURRENT_SCOPE)) : [];
+    strip.hidden = !plans.length;
+    strip.innerHTML = !plans.length ? '' : `<span class="plan-caption" title="${t.planHelp}">${t.monthPayback}</span>` +
+      plans.map(({key, value, fee, ratio}) => {
+        const name = key === 'codex' ? t.allPlans : t.scopeTabs[key];
+        const title = `${name} · ${t.planHelp} · $${value.toFixed(2)} / $${fee.toFixed(2)}`;
+        const amount = ratio >= 1 ? ratio.toFixed(1) + '×' : Math.floor(ratio * 100) + '%';
+        const id = 'miniPlan' + key;
+        return `<span class="plan-item${ratio >= 1 ? ' done' : ''}" title="${title}" aria-label="${title}">
+          <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke-width="2.2">
+            <defs><linearGradient id="${id}" x1="0" y1=".1" x2="1" y2=".9">
+              <stop stop-color="#9eaae8"/><stop offset="1" stop-color="#a0e6df"/>
+            </linearGradient></defs>
+            <circle cx="10" cy="10" r="8" stroke="var(--line-2)"/>
+            <circle cx="10" cy="10" r="8" stroke="url(#${id})" pathLength="100" stroke-dasharray="${Math.min(100,ratio * 100)} 100"/>
+            ${ratio >= 1 ? `<path transform="rotate(90 10 10)" d="m6.6 10 2.3 2.2 4.6-4.6" stroke="var(--good)" stroke-linecap="round" stroke-width="1.7"/>` : ''}
+          </svg>${plans.length > 1 ? t.scopeTabs[key] : name}<b>${amount}</b></span>`;
+      }).join('');
   }
 
   function quotaDetails(acct, t) {
@@ -1353,34 +1496,56 @@
     return APP_COLORS.all;
   }
 
+  let modelSort = '';
+  function sortModels(field) {
+    modelSort = field;
+    const { s } = currentSlice();
+    renderModelRows(T(), s);
+    $('modelList').scrollTop = 0;
+    updateModelFade();
+  }
   function renderModels(t, s, scLabel, rgLabel) {
     $('modelTitle').textContent = t.modelTitle(scLabel, rgLabel);
+    $('modelTitle').title = $('modelTitle').textContent;
+    $('modelCount').textContent = s.models?.length ? t.modelCount(s.models.length) : '';
+    renderModelRows(t, s);
+  }
+  function renderModelRows(t, s) {
     const list = $('modelList');
     const items = s.models || [];
-    $('modelCount').textContent = items.length ? t.modelCount(items.length) : '';
+    $('modelColumns').hidden = !items.length;
     if (!items.length) { list.innerHTML = `<div class="empty-msg">${t.noRecords}</div>`; updateModelFade(); return; }
-    const tokenBars = CURRENT_SCOPE === 'xai' && !items.some(m => m.media);
-    const models = tokenBars ? [...items].sort((a, b) => num(b.totalTokens) - num(a.totalTokens)) : items;
-    const basis = Math.max(...models.map(m => tokenBars ? num(m.totalTokens) : num(m.actualUSD)), 0);
-    list.innerHTML = models.map(m => {
-      const val = tokenBars ? num(m.totalTokens) : num(m.actualUSD);
-      const share = basis > 0 ? Math.max(2, val / basis * 100) : 2;
+    const field = modelSort || (CURRENT_SCOPE === 'xai' && !items.some(m => m.media) ? 'totalTokens' : 'actualUSD');
+    $('modelColumns').querySelectorAll('button').forEach(button => {
+      button.textContent = t.columns[button.dataset.sort];
+      button.setAttribute('aria-pressed', String(button.dataset.sort === field));
+    });
+    $('modelNameLabel').textContent = t.modelName;
+    const sorted = [...items].sort((a,b) => num(b[field]) - num(a[field]));
+    const total = sorted.reduce((sum, row) => sum + num(row[field]), 0);
+    list.innerHTML = sorted.map(m => {
+      const fraction = total > 0 ? Math.max(0, Math.min(1, num(m[field]) / total)) : 0;
       const badge = m.unpricedSteps ? t.noQuote : m.rateModel ? t.xaiRate(m.rateModel) : m.isFallback ? t.fbBadge : '';
       const media = m.media || {};
-      const inputImages = num(media.imageInputs) + num(media.videoInputs);
-      const usage = [
-        (!m.media || m.totalTokens) && fmtCompact(m.totalTokens),
-        media.images && t.xaiImages(media.images),
-        media.videoSeconds && t.xaiVideo(media.videoSeconds),
-        inputImages && t.xaiImageInputs(inputImages)
-      ].filter(Boolean).join(' · ');
-      const col = modelColor(m.name);
+      const inputs = num(media.imageInputs) + num(media.videoInputs);
+      const extra = [media.images && t.xaiImages(media.images), media.videoSeconds && t.xaiVideo(media.videoSeconds),
+        inputs && t.xaiImageInputs(inputs)].filter(Boolean).join(' · ');
       const name = escapeHtml(m.name);
-      return `<div class="mrow">
-        <div class="mname"><i style="background:${col}"></i><span title="${name}">${name}</span>${badge ? `<em class="wtag">${badge}</em>` : ''}</div>
-        <div class="mval">${apiValue(m.actualUSD, m.steps, m.unpricedSteps)}</div>
-        <div class="mbar"><b style="width:${share.toFixed(1)}%;background:${col}"></b></div>
-        <div class="mmeta">${t.stepUnit(num(m.steps))} · ${usage}</div>
+      const value = apiValue(m.actualUSD, m.steps, m.unpricedSteps);
+      const title = `${name} · ${t.stepUnit(num(m.steps))} · ${num(m.totalTokens).toLocaleString(LANG)} Tokens · ${value}`;
+      const pct = fraction && fraction < .01 ? '&lt;1%' : Math.round(fraction * 100) + '%';
+      return `<div class="mrow" title="${title} · ${t.columns[field]} ${pct}">
+        <div class="mname">
+          <svg viewBox="0 0 20 20" fill="none" stroke-width="3.5" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" stroke="var(--line-2)"/>
+            <circle cx="10" cy="10" r="8" stroke="${modelColor(m.name)}" stroke-dasharray="${fraction * 16 * Math.PI} 51"/>
+          </svg>
+          <span>${name}</span>
+        </div>
+        <div class="msteps">${num(m.steps) > 99999 ? fmtCompact(m.steps) : num(m.steps).toLocaleString(LANG)}</div>
+        <div class="musage">${m.media && !m.totalTokens ? '—' : fmtCompact(m.totalTokens)}</div>
+        <div class="mval">${value.length > 10 ? '$' + fmtCompact(m.actualUSD) : value}</div>
+        ${badge || extra ? `<div class="mextra">${badge ? `<em class="wtag">${badge}</em>` : ''}${extra}</div>` : ''}
       </div>`;
     }).join('');
     updateModelFade();
@@ -1414,12 +1579,124 @@
   const slotValue = p => CHART_MODE === 'usd' ? num(p.actualUSD) : num(p.cached) + num(p.uncached) + num(p.output);
   const fmtSlot = v => CHART_MODE === 'usd' ? `$${v.toFixed(2)}` : fmtCompact(v);
 
+  function setChartView(view) {
+    CHART_VIEW = view;
+    if (!PREVIEW) localStorage.setItem('agy_chart_view', view);
+    renderChart();
+  }
+
+  // Only group bars when individual slots would become narrower than a pointer target.
+  // Each group retains the complete sum and the historical cumulative total of its end.
+  function trendBuckets(pts, width) {
+    const stride = Math.ceil(pts.length / Math.floor(width / 3.5));
+    if (stride <= 1) return pts;
+    const result = [];
+    for (let i = 0; i < pts.length; i += stride) {
+      const group = pts.slice(i, i + stride);
+      const first = group[0], last = group[group.length - 1];
+      const bucket = { label: first.label, date: first === last ? first.date : `${first.date} – ${last.date}`,
+        cumTokens: last.cumTokens, slots: group.length };
+      for (const k of ['totalTokens', 'cached', 'uncached', 'output', 'actualUSD']) {
+        bucket[k] = group.reduce((sum, p) => sum + num(p[k]), 0);
+      }
+      result.push(bucket);
+    }
+    return result;
+  }
+  function axisLabel(p) {
+    const value = String(p.label || p.date || '');
+    if (CHART_GRAN === 'd7_6h') return String(p.date || value).slice(0, 11);
+    return value.replace(/^\d{4}-/, '').replace('-', '/');
+  }
+
+  function clockAxis(pts, width, baseline) {
+    const minutes = {today_5m: 5, today_15m: 15, today_1h: 60, h24_15m: 15, h24_1h: 60}[CHART_GRAN];
+    const time = /^(\d{1,2}):(\d\d)$/.exec(pts[0]?.label || '');
+    if (!minutes || !time) return '';
+    const start = Number(time[1]) * 60 + Number(time[2]);
+    const span = minutes * pts.length;
+    const step = [5, 10, 15, 30, 60, 120, 180, 240, 360, 720].find(n => n >= minutes && n * width / span >= 48) || 720;
+    const pad = n => String(n).padStart(2, '0');
+    let out = '';
+    // Rolling windows may start between wall-clock ticks or cross midnight.
+    for (let t = Math.ceil(start / step) * step; t < start + span; t += step) {
+      const x = width * (t - start) / span;
+      const anchor = x < 17 ? 'start' : x > width - 17 ? 'end' : 'middle';
+      const label = pad(Math.floor(t / 60) % 24) + ':' + pad(t % 60);
+      out += `<path stroke="var(--line-2)" d="M${x} ${baseline}v4"/><text x="${x}" y="${baseline + 17}" text-anchor="${anchor}">${label}</text>`;
+    }
+    return out;
+  }
+
+  function renderTrend(svg, width, pts) {
+    const H = 128, base = 106, height = 84;
+    const clock = COMPACT && clockAxis(pts, width, base);
+    const bars = clock ? pts : trendBuckets(pts, width);
+    CHART_POINTS = bars;
+    const vals = bars.map(slotValue);
+    const peak = Math.max(...vals), peakIndex = vals.indexOf(peak);
+    const step = width / bars.length;
+    const bw = Math.max(1, Math.min(28, step * (COMPACT ? .66 : step < 8 ? .70 : .73)));
+    const center = i => step * (i + .5);
+    svg.setAttribute('viewBox', `0 0 ${width} ${H}`);
+    svg.setAttribute('height', H);
+    let output = COMPACT ? AUHArt.defs('mini') + `<defs>
+      <linearGradient id="miniSpectrum" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${width}" y2="0">
+        <stop stop-color="#5894f5"/><stop offset=".45" stop-color="#89caff"/>
+        <stop offset=".7" stop-color="#a9acff"/><stop offset="1" stop-color="#e6b5ed"/>
+      </linearGradient>
+      <linearGradient id="miniHover" x1="0" y1="1" x2="0" y2="0">
+        <stop stop-color="#b1b8ff"/><stop offset=".54" stop-color="#a8defc"/><stop offset="1" stop-color="#f3feff"/>
+      </linearGradient>
+    </defs>` : `<defs><linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x1="0" y1="${base}" x2="0" y2="${base - height}">
+      <stop stop-color="var(--bar-low)"/><stop offset="1" stop-color="var(--bar-high)"/>
+    </linearGradient></defs>`;
+    const ink = COMPACT ? 'url(#miniSpectrum)' : 'url(#spectrum)';
+    for (let i = 0; i <= 3; ++i) {
+      const y = base - i * height / 3;
+      output += `<path class="guide" d="M0 ${y}H${width}"/>`;
+    }
+    if (!peak) output += `<text class="empty" x="${width / 2}" y="57" text-anchor="middle">${T().noChart}</text>`;
+    bars.forEach((p, i) => {
+      const x = center(i), v = vals[i];
+      const h = v > 0 ? Math.max(2.5, height * v / peak) : 2;
+      const y = base - h;
+      CELLS.push({ x: step * i, y: 0, w: step, h: base });
+      const shape = `x="${x - bw / 2}" y="${y}" width="${bw}" height="${h}" rx="${Math.min(3,bw / 2,h / 2)}"`;
+      output += `<rect class="slot" id="cell${i}" x="${step * i}" y="16" width="${step}" height="${base - 14}" rx="2" onmouseenter="showTooltip(${i})"/>
+        <rect class="column" ${shape} fill="${v > 0 ? ink : 'var(--line-2)'}"/>`;
+    });
+    if (peak > 0) {
+      const x = center(peakIndex);
+      const caption = fmtSlot(peak);
+      const half = 4 * caption.length + 3;
+      const labelX = Math.min(width - half, Math.max(half, x));
+      output += `<g pointer-events="none"><text class="peak-tag" x="${labelX}" y="12" text-anchor="middle">${caption}</text>
+        ${COMPACT ? AUHArt.beacon('mini',x,20.5,.81) : `<circle class="peak-beacon" cx="${x}" cy="17.5" r="1.6" fill="var(--bar-high)"/>`}</g>`;
+    }
+    if (clock) {
+      svg.innerHTML = output + clock;
+      return;
+    }
+    const ticks = Math.min(bars.length, Math.max(2, Math.floor(width / (CHART_GRAN === 'd7_6h' ? 82 : 60))));
+    for (let k = 0; k < ticks; ++k) {
+      const i = Math.round((bars.length - 1) * k / Math.max(1,ticks - 1));
+      const end = k === ticks - 1;
+      const anchor = ticks === 1 ? 'middle' : !k ? 'start' : end ? 'end' : 'middle';
+      const x = anchor === 'start' ? 0 : anchor === 'end' ? width : center(i);
+      const tick = end && bars.length !== pts.length && ticks > 1 ? pts[pts.length - 1] : bars[i];
+      output += `<text x="${x}" y="${H - 5}" text-anchor="${anchor}">${escapeHtml(axisLabel(tick))}</text>`;
+    }
+    svg.innerHTML = output;
+  }
+
   function renderChart() {
-    if (!DATA || !DATA.scopes) return;
+    if (!DATA || !DATA.scopes || (COMPACT && !PREFS.showChart)) return;
     const t = T();
     rebuildGranPills();
     const { scObj } = currentSlice();
-    const series = (scObj.charts || {})[CHART_GRAN] || scObj.dailySeries || scObj.chart7d || [];
+    const pending = totalPending();
+    const series = pending ? [] : scObj.charts?.[CHART_GRAN] || (compactTotal() ? [] : scObj.dailySeries || scObj.chart7d || []);
     // The engine pads early-morning series. Count only slots reached at the snapshot time.
     const slotsPerHour = CHART_GRAN === 'today_15m' ? 4 : CHART_GRAN === 'today_1h' ? 1 : 0;
     const daySlots = slotsPerHour && series[0]?.label === '00:00' ? 24 * slotsPerHour : 0;
@@ -1431,36 +1708,58 @@
     }
     hideTooltip();
     CHART_POINTS = pts;
-    const sub = CHART_GRAN === 'today_5m' ? (LANG === 'zh' ? '近 3 小时' : 'Last 3h') : t.rangeLong[CURRENT_RANGE];
-    $('chartTitle').textContent = t.heatTitle(sub);
+    const sub = compactTotal() ? t.totalPeriod(PREFS.totalFrom) :
+      CHART_GRAN === 'today_5m' ? (LANG === 'zh' ? '近 3 小时' : 'Last 3h') : t.rangeLong[CURRENT_RANGE];
+    const grid = CHART_VIEW === 'grid';
+    $('viewGrid').setAttribute('aria-pressed', String(grid));
+    $('viewTrend').setAttribute('aria-pressed', String(!grid));
+    $('heatScale').hidden = !grid || !pts.length;
+    if (COMPACT) document.querySelector('.chart-head').hidden = pending;
+    $('chartTitle').textContent = CHART_GRAN === 'today_5m' ? sub :
+      CHART_GRAN === 'all_30d' ? (LANG === 'zh' ? '近 30 天' : 'Last 30 days') : grid ? t.grid : t.trend;
 
     const vals = pts.map(slotValue);
     const max = Math.max(0, ...vals);
     const activeN = vals.filter(v => v > 0).length;
     const peakI = vals.indexOf(max);
-    const cum = CHART_MODE === 'usd' ? vals.reduce((a, v) => a + v, 0)
-      : (pts.length ? Math.max(0, num(pts[pts.length - 1].cumTokens) - Math.max(0, num(pts[0].cumTokens) - num(pts[0].totalTokens))) : 0);
-    $('heatMeta').innerHTML = `
-      <div><div class="k">${CHART_MODE === 'usd' ? t.cumUsd : t.cumTok}</div><div class="v">${fmtSlot(cum)}</div></div>
-      <div><div class="k">${t.peak}</div><div class="v">${max > 0 ? escapeHtml(pts[peakI].label || pts[peakI].date || '') + `<small>${fmtSlot(max)}</small>` : '—'}</div></div>
-      <div><div class="k">${t.active}</div><div class="v">${activeN}<small>/ ${pts.length}</small></div></div>`;
+    const cum = vals.reduce((a, v) => a + v, 0);
+    const peakLabel = max > 0 ? escapeHtml(axisLabel(pts[peakI])) : '—';
+    // Long histories can group several days per bar. The summary still reports a single day.
+    const peakTitle = compactTotal() && CHART_GRAN === 'all_1d' ? (LANG === 'zh' ? '单日峰值' : 'Daily peak') : t.peak;
+    const sumLabel = compactTotal() ? t.plotTotal : CHART_MODE === 'usd' ? t.cumUsd : t.cumTok;
+    $('heatMeta').innerHTML = pending ? '' : `<span>${sumLabel}<b>${fmtSlot(cum)}</b></span>
+      <span>${peakTitle}<b>${peakLabel}</b>${max > 0 ? `<b class="high">${fmtSlot(max)}</b>` : ''}</span>
+      <span>${t.active}<b>${activeN} / ${pts.length}</b></span>`;
+    const span = compactTotal() && pts.length ? [pts[0].date, pts[pts.length - 1].date].filter(Boolean).join(' – ') : '';
+    $('granPills').title = span;
+    $('chartSvg').setAttribute('aria-label', [span || sub, grid ? t.grid : t.trend, $('heatMeta').textContent].filter(Boolean).join(' · '));
     const futureKey = daySlots > pts.length ? `<span class="upcoming-key">${t.upcoming}</span>` : '';
-    $('heatScale').innerHTML = futureKey + `<span>${t.less}</span>` + [0, 1, 2, 3, 4].map(l => `<i style="background:var(--h${l})"></i>`).join('') + `<span>${t.more}</span>`;
+    const levels = [0, 1, 2, 3, 4];
+    const swatches = COMPACT
+      ? `<svg width="57" height="9" viewBox="0 0 57 9" aria-hidden="true">${AUHArt.defs('miniKey')}${levels.map(l =>
+          `<rect x="${l * 12}" width="9" height="9" rx="2.5" fill="${AUHArt.heat('miniKey',l)}"/>`).join('')}</svg>`
+      : levels.map(l => `<i style="background:var(--h${l})"></i>`).join('');
+    $('heatScale').innerHTML = futureKey + `<span>${t.less}</span>` + swatches + `<span>${t.more}</span>`;
 
     const svg = $('chartSvg');
     const W = Math.max(200, Math.round($('chartStage').clientWidth || 374));
     HEAT_W = W;
     CELLS = [];
     if (!pts.length) {
-      svg.setAttribute('viewBox', `0 0 ${W} 60`); svg.setAttribute('height', 60);
-      svg.innerHTML = `<text class="empty" x="${W / 2}" y="34" text-anchor="middle">${t.noRecords}</text>`;
+      svg.setAttribute('viewBox', `0 0 ${W} 60`); svg.setAttribute('height', pending ? 0 : 60);
+      svg.innerHTML = pending ? '' : `<text class="empty" x="${W / 2}" y="34" text-anchor="middle">${t.noRecords}</text>`;
+      return;
+    }
+    if (!grid) {
+      renderTrend(svg, W, pts);
+      if (CHART_POINTS[0].slots) $('chartTitle').textContent = t.grouped(CHART_POINTS[0].slots);
       return;
     }
     const n = pts.length;
     const R = gridRows(CHART_GRAN, n);
     const off = gridOffset(CHART_GRAN, R, pts[0]);
     const C = daySlots ? 24 : Math.ceil((n + off) / R);
-    const gap = 3;
+    const gap = Math.min(3, W / C * .22);
     let cw = (W - (C - 1) * gap) / C;
     if (R > 1) cw = Math.min(cw, 34);
     const ch = R === 1 ? 34 : Math.max(9, Math.min(18, cw));
@@ -1471,15 +1770,19 @@
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('height', H);
 
-    let o = '';
+    let o = COMPACT ? AUHArt.defs('miniGrid') : '';
     pts.forEach((p, i) => {
       const k = i + off, col = Math.floor(k / R), row = k % R;
       const x = x0 + col * (cw + gap), y = row * (ch + gap);
       const v = vals[i];
       const lvl = v <= 0 || max <= 0 ? 0 : 1 + Math.min(3, Math.floor(Math.sqrt(v / max) * 4 - 1e-9));
       CELLS.push({ x, y, w: cw, h: ch });
-      o += `<rect class="cell" id="cell${i}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${cw.toFixed(2)}" height="${ch.toFixed(2)}" rx="${Math.min(4, ch / 3.5).toFixed(1)}" fill="var(--h${lvl})" onmouseenter="showTooltip(${i})"/>`;
+      o += `<rect class="cell" id="cell${i}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${cw.toFixed(2)}" height="${ch.toFixed(2)}" rx="${Math.min(4, ch / 3.5).toFixed(1)}" fill="${COMPACT ? AUHArt.heat('miniGrid',lvl) : `var(--h${lvl})`}" onmouseenter="showTooltip(${i})"/>`;
     });
+    if (COMPACT && max > 0) {
+      const cell = CELLS[peakI];
+      o += AUHArt.beacon('miniGrid',cell.x + cw / 2,cell.y + ch / 2,Math.min(.8,cw / 20,ch / 20));
+    }
     for (let i = n; i < daySlots; i++) {
       const x = x0 + Math.floor(i / R) * (cw + gap) + cw / 2;
       const y = (i % R) * (ch + gap) + ch / 2;
@@ -1487,14 +1790,15 @@
     }
     const firstOfCol = [];
     pts.forEach((p, i) => { const c = Math.floor((i + off) / R); if (firstOfCol[c] == null) firstOfCol[c] = i; });
-    const stride = C <= 8 ? 1 : C <= 16 ? 2 : Math.ceil(C / 7);
+    const stride = Math.max(1, Math.ceil(C * 47 / W));
     for (let c = 0; c < C; c += stride) {
       const i = firstOfCol[c];
       if (i == null && !daySlots) continue;
       const p = pts[i] || {};
       let lab = daySlots ? String(c).padStart(2, '0') + ':00' : String(p.label ?? p.date ?? '');
       if (R === 7) lab = String(p.date || lab).slice(5, 10).replace('-', '/');
-      const cx = x0 + c * (cw + gap) + (R === 1 ? cw / 2 : 0);
+      if (R === 1 && lab.length > 6) lab = axisLabel(p);
+      const cx = Math.min(W - (R === 1 ? 14 : 29), Math.max(R === 1 ? 14 : 0, x0 + c * (cw + gap) + (R === 1 ? cw / 2 : 0)));
       o += `<text x="${cx.toFixed(1)}" y="${H - 3}" text-anchor="${R === 1 ? 'middle' : 'start'}">${escapeHtml(lab)}</text>`;
     }
     svg.innerHTML = o;
@@ -1531,7 +1835,23 @@
     document.querySelectorAll('#chartSvg rect.on').forEach(el => el.classList.remove('on'));
   }
 
+  if (COMPACT && AUHPrefs.mark) $('appMark').innerHTML = AUHPrefs.mark();
+  syncPreferences();
   applyStaticTranslations();
+  if (PREVIEW) window.addEventListener('message', event => {
+    if (event.source !== window.parent || (location.protocol === 'http:' && event.origin !== location.origin)) return;
+    if (event.data?.type === 'auh-glass') return AUHPrefs.applyGlass(event.data.value);
+    if (event.data?.type !== 'auh-preview' || !Array.isArray(event.data.args)) return;
+    const range = event.data.range;
+    if ((range === 'all' || range === 'today') && CURRENT_RANGE !== range) {
+      CURRENT_RANGE = range;
+      CHART_GRAN = DEFAULT_GRAN_BY_RANGE[range];
+    }
+    window.AUH_PREFS = event.data.prefs;
+    window.updateDashboard(...event.data.args);
+    reportDashboardHeight();
+  });
+  if (IS_MACOS_WEBKIT) showStatus(T().loading);
   rebuildGranPills();
   $('modelList').addEventListener('scroll', updateModelFade);
   $('latestCodex').addEventListener('click', () => {
@@ -1547,17 +1867,23 @@
     const button = event.target.closest('button[data-account]');
     if (button) selectCodexAccount(button.dataset.account);
   });
-  window.addEventListener('resize', () => renderChart());
+  let lastWidth = document.body.clientWidth;
+  window.addEventListener('resize', () => {
+    if (lastWidth === document.body.clientWidth) return;
+    lastWidth = document.body.clientWidth;
+    fitAmounts();
+    renderChart();
+    updateModelFade();
+    reportDashboardHeight();
+  });
   if (IS_MACOS_WEBKIT) {
     document.querySelectorAll('.mac-only').forEach(el => { el.hidden = false; });
     new ResizeObserver(reportDashboardHeight).observe(document.body);
-  } else if (hubToken) {
+  } else if (window.AUHDesktop) {
     showStatus(T().loading);
-    refreshHost();
-    setInterval(() => { if (!document.hidden) refreshHost(false, false); }, 30000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshHost(false, false); });
+    window.AUHDesktop.start(showStatus);
   } else {
-    document.body.textContent = '请从应用快捷方式或托盘图标打开 AI Usage Hub。 / Open AI Usage Hub from its app shortcut or tray icon.';
+    document.body.textContent = '请从应用快捷方式或托盘图标打开 AI Usage Hub。 / Open AI Usage Hub from its shortcut or tray icon.';
   }
 </script>
 </body>

@@ -36,11 +36,43 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     return title;
 }
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate>
+// Accessory apps have no main menu to forward Close and Edit shortcuts.
+@interface AUHExplorerWindow : NSWindow
+@end
+
+@implementation AUHExplorerWindow
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags modifiers = event.modifierFlags & (NSEventModifierFlagCommand |
+        NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
+    if (modifiers == NSEventModifierFlagCommand) {
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+        if ([key isEqualToString:@"w"]) {
+            [self performClose:nil];
+            return YES;
+        }
+        SEL edit = NULL;
+        if ([key isEqualToString:@"a"]) edit = @selector(selectAll:);
+        else if ([key isEqualToString:@"c"]) edit = @selector(copy:);
+        else if ([key isEqualToString:@"x"]) edit = @selector(cut:);
+        else if ([key isEqualToString:@"v"]) edit = @selector(paste:);
+        if (edit && [self.firstResponder respondsToSelector:edit] &&
+            [NSApp sendAction:edit to:self.firstResponder from:self]) return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate>
 @property (strong, nonatomic) NSStatusItem *statusItem;
 @property (strong, nonatomic) NSPopover *popover;
 @property (strong, nonatomic) NSWindow *fallbackWindow;
 @property (strong, nonatomic) WKWebView *webView;
+@property (strong, nonatomic) NSWindow *explorerWindow;
+@property (strong, nonatomic) WKWebView *explorerWebView;
+@property (copy, nonatomic) NSDictionary *pendingSelection;
+@property (copy, nonatomic) NSDictionary *preferences;
+@property (assign, nonatomic) BOOL explorerLoaded;
+@property (assign, nonatomic) NSUInteger presentationGeneration;
 @property (strong, nonatomic) NSTimer *timer;
 @property (copy, nonatomic) NSString *resDir;
 @property (copy, nonatomic) NSString *dataDir;
@@ -52,9 +84,13 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 @property (assign, nonatomic) BOOL compactStatusItem;
 @property (assign, nonatomic) CGFloat dashboardHeight;
 @property (copy, nonatomic) NSDictionary *latestPayload;
+@property (copy, nonatomic) NSString *dashboardJSON;
+@property (copy, nonatomic) NSString *explorerJSON;
 @property (assign, nonatomic) BOOL pageLoaded;
 @property (assign, nonatomic) BOOL xaiImportInProgress;
 @property (assign, nonatomic) BOOL engineInFlight;
+@property (assign, nonatomic) BOOL engineIncludesExplorer;
+@property (assign, nonatomic) BOOL pendingRefresh;
 @property (assign, nonatomic) BOOL pendingForceSync;
 @end
 
@@ -117,38 +153,36 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screenParametersDidChange:)
         name:NSApplicationDidChangeScreenParametersNotification object:NSApp];
 
-    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
-    [cfg.userContentController addScriptMessageHandler:self name:@"bridge"];
-
-    self.webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, dashboardWidth, initialDashboardHeight) configuration:cfg];
-    self.webView.navigationDelegate = self;
-    [self.webView setValue:@(NO) forKey:@"drawsBackground"];
-
-    NSString *htmlPath = [self.resDir stringByAppendingPathComponent:@"dashboard.html"];
-    NSURL *htmlURL = [NSURL fileURLWithPath:htmlPath];
-    [self.webView loadFileURL:htmlURL allowingReadAccessToURL:[NSURL fileURLWithPath:self.resDir]];
+    self.preferences = [defaults dictionaryForKey:@"preferencesV1"] ?: @{};
+    self.webView = [self makeWebViewWithFrame:NSMakeRect(0, 0, dashboardWidth, initialDashboardHeight) compact:YES];
 
     NSViewController *vc = [[NSViewController alloc] init];
     vc.view = [[NSView alloc] initWithFrame:self.webView.frame];
     [self attachDashboardToView:vc.view];
 
     self.popover = [[NSPopover alloc] init];
+    self.popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     self.popover.behavior = NSPopoverBehaviorTransient;
     self.popover.animates = YES;
     self.popover.contentViewController = vc;
     [self resizeDashboard];
 
-    [self refreshDataWithSync:NO];
     self.timer = [NSTimer scheduledTimerWithTimeInterval:25.0
                                                   target:self
                                                 selector:@selector(timerTick)
                                                 userInfo:nil
                                                  repeats:YES];
 
-    BOOL autoPresent = [[[NSProcessInfo processInfo] arguments] containsObject:@"--present"];
-    if (autoPresent) {
+    NSArray *arguments = NSProcessInfo.processInfo.arguments;
+    if ([arguments containsObject:@"--explore"]) {
+        [self openExplorer:@{}];
+    } else {
+        [self refreshDataWithSync:NO];
+    }
+    if ([arguments containsObject:@"--present"] && ![arguments containsObject:@"--explore"]) {
+        NSUInteger generation = self.presentationGeneration;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self presentDashboard];
+            if (generation == self.presentationGeneration) [self presentDashboard];
         });
     }
 }
@@ -158,7 +192,11 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
-    [self presentDashboard];
+    if (self.explorerWindow.isVisible || self.explorerWindow.isMiniaturized) {
+        [self openExplorer:@{}];
+    } else {
+        [self presentDashboard];
+    }
     return YES;
 }
 
@@ -190,6 +228,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     self.compactStatusItem = NO;
     [self updateMenuBarTitle];
     [self resizeDashboard];
+    [self fitExplorerToScreen];
 }
 
 - (void)toggleUI:(id)sender {
@@ -210,7 +249,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     }
     [self attachDashboardToView:self.popover.contentViewController.view];
     [self resizeDashboard];
-    [self pushToWebView];
+    [self pushToView:self.webView];
     NSStatusBarButton *button = self.statusItem.button;
     if (!self.popover.isShown && button.window) {
         [self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
@@ -225,6 +264,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 }
 
 - (void)presentDashboard {
+    NSUInteger generation = ++self.presentationGeneration;
     [self refreshDataWithSync:NO];
 
     // Try the narrow icon before opening a separate window.
@@ -233,6 +273,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation != self.presentationGeneration) return;
         if ([self isStatusItemVisibleOnBar] && self.statusItem.button.window) {
             [self showDashboardPopover];
             if (!self.popover.isShown) {
@@ -251,7 +292,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     }
     [self showFallbackWindow];
-    [self pushToWebView];
+    [self pushToView:self.webView];
 }
 
 - (void)resizeDashboard {
@@ -291,6 +332,21 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 }
 
+// The popover has its own material. Supply one beneath the two standalone windows.
+- (void)applyGlassToWindow:(NSWindow *)window {
+    window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    window.opaque = NO;
+    window.titlebarAppearsTransparent = YES;
+    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    window.backgroundColor = NSColor.clearColor;
+    NSVisualEffectView *glass = [[NSVisualEffectView alloc] initWithFrame:window.contentView.bounds];
+    glass.material = NSVisualEffectMaterialHUDWindow;
+    glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    glass.state = NSVisualEffectStateActive;
+    glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [window.contentView addSubview:glass positioned:NSWindowBelow relativeTo:nil];
+}
+
 - (void)showFallbackWindow {
     if (self.popover.isShown) {
         [self.popover performClose:nil];
@@ -302,6 +358,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
                                                           styleMask:style
                                                             backing:NSBackingStoreBuffered
                                                               defer:NO];
+        [self applyGlassToWindow:self.fallbackWindow];
         self.fallbackWindow.releasedWhenClosed = NO;
         self.fallbackWindow.level = NSFloatingWindowLevel;
 
@@ -322,9 +379,99 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (WKWebView *)makeWebViewWithFrame:(NSRect)frame compact:(BOOL)compact {
+    WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+    [cfg.userContentController addScriptMessageHandler:self name:@"bridge"];
+    NSData *json = [NSJSONSerialization dataWithJSONObject:self.preferences options:0 error:nil];
+    NSString *prefs = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] ?: @"{}";
+    NSString *source = [NSString stringWithFormat:@"%@window.AUH_NATIVE = true;window.AUH_PREFS = %@;",
+        compact ? @"window.AUH_COMPACT = true;" : @"", prefs];
+    [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:cfg];
+    [view setValue:@(NO) forKey:@"drawsBackground"];
+    view.underPageBackgroundColor = NSColor.clearColor;
+    view.navigationDelegate = self;
+    NSURL *resources = [NSURL fileURLWithPath:self.resDir isDirectory:YES];
+    NSURL *page = [resources URLByAppendingPathComponent:compact ? @"dashboard.html" : @"explorer.html"];
+    [view loadFileURL:page allowingReadAccessToURL:resources];
+    return view;
+}
+
+- (void)fitExplorerToScreen {
+    NSWindow *window = self.explorerWindow;
+    if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+    if (!screen) return;
+    NSRect available = screen.visibleFrame;
+    NSSize limit = [window contentRectForFrameRect:available].size;
+    window.contentMinSize = NSMakeSize(MIN(840.0, limit.width), MIN(550.0, limit.height));
+    NSRect frame = window.frame;
+    frame.size.width = MIN(frame.size.width, NSWidth(available));
+    frame.size.height = MIN(frame.size.height, NSHeight(available));
+    frame.origin.x = MAX(NSMinX(available), MIN(frame.origin.x, NSMaxX(available) - NSWidth(frame)));
+    frame.origin.y = MAX(NSMinY(available), MIN(frame.origin.y, NSMaxY(available) - NSHeight(frame)));
+    if (!NSEqualRects(window.frame, frame)) [window setFrame:frame display:window.isVisible];
+}
+
+- (void)openExplorer:(NSDictionary *)selection {
+    self.presentationGeneration++;
+    [self.popover performClose:nil];
+    [self.fallbackWindow orderOut:nil];
+    if (!self.explorerWindow) {
+        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+        NSWindow *window = [[AUHExplorerWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1120, 730)
+            styleMask:style backing:NSBackingStoreBuffered defer:NO];
+        [self applyGlassToWindow:window];
+        self.explorerWindow = window;
+        window.releasedWhenClosed = NO;
+        window.delegate = self;
+        window.tabbingMode = NSWindowTabbingModeDisallowed;
+        [window center];
+        [window setFrameAutosaveName:@"AIUsageHubExplorer"];
+        self.explorerWebView = [self makeWebViewWithFrame:window.contentView.bounds compact:NO];
+        self.explorerWebView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [window.contentView addSubview:self.explorerWebView];
+    }
+    self.pendingSelection = selection;
+    NSWindow *window = self.explorerWindow;
+    window.title = [self.uiLang isEqualToString:@"en"] ? @"AI Usage Hub" : @"AI 编程用量";
+    if (window.isMiniaturized) [window deminiaturize:nil];
+    [self fitExplorerToScreen];
+    [window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeFirstResponder:self.explorerWebView];
+    [self pushToView:self.explorerWebView];
+    if (self.engineInFlight && !self.engineIncludesExplorer) self.pendingRefresh = YES;
+    [self refreshDataWithSync:NO];
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object == self.explorerWindow) {
+        self.pendingSelection = nil;
+        self.explorerJSON = nil;
+    }
+}
+
+- (void)windowDidDeminiaturize:(NSNotification *)notification {
+    if (notification.object != self.explorerWindow || self.pendingSelection) return;
+    if (self.engineInFlight && !self.engineIncludesExplorer) self.pendingRefresh = YES;
+    [self refreshDataWithSync:NO];
+}
+
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    self.pageLoaded = YES;
-    [self pushToWebView];
+    if (webView == self.webView) self.pageLoaded = YES;
+    else if (webView == self.explorerWebView) self.explorerLoaded = YES;
+    else return;
+    [self pushPreferencesToView:webView];
+    [self pushToView:webView];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (webView == self.webView) self.pageLoaded = NO;
+    else if (webView == self.explorerWebView) self.explorerLoaded = NO;
+    [webView reload];
 }
 
 - (NSURL *)engineInterpreterURL {
@@ -354,21 +501,39 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     return self.popover.isShown || (self.fallbackWindow && self.fallbackWindow.isVisible);
 }
 
+- (NSString *)totalFrom {
+    NSString *value = self.preferences[@"totalFrom"];
+    if (![value isKindOfClass:NSString.class] || value.length != 10 || [value hasPrefix:@"0"]) return @"";
+    NSISO8601DateFormatter *formatter = [NSISO8601DateFormatter new];
+    formatter.formatOptions = NSISO8601DateFormatWithFullDate;
+    NSDate *date = [formatter dateFromString:value];
+    return date && [[formatter stringFromDate:date] isEqualToString:value] ? value : @"";
+}
+
 - (void)refreshDataWithSync:(BOOL)forceSync {
     if (self.engineInFlight) {
         if (forceSync) self.pendingForceSync = YES;
         return;
     }
     self.engineInFlight = YES;
+    BOOL includeExplorer = self.explorerWindow.isVisible || self.pendingSelection != nil;
+    self.engineIncludesExplorer = includeExplorer;
     NSString *scriptPath = [self.resDir stringByAppendingPathComponent:@"engine.py"];
     NSString *dataDir = self.dataDir;
+    NSString *totalFrom = [self totalFrom];
     NSString *launchFlag = [self isLaunchAtLoginEnabled] ? @"1" : @"0";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSDictionary *parsedJson = nil;
+        NSString *dashboardJSON = nil;
+        NSString *explorerJSON = nil;
         @try {
             NSTask *task = [[NSTask alloc] init];
             task.executableURL = [self engineInterpreterURL];
-            task.arguments = forceSync ? @[@"-B", scriptPath, @"--sync-or"] : @[@"-B", scriptPath];
+            NSMutableArray *arguments = [NSMutableArray arrayWithObjects:@"-B", scriptPath, nil];
+            if (forceSync) [arguments addObject:@"--sync-or"];
+            if (includeExplorer) [arguments addObject:@"--explorer"];
+            if (totalFrom.length) [arguments addObjectsFromArray:@[@"--total-from", totalFrom]];
+            task.arguments = arguments;
             NSMutableDictionary *env = [[[NSProcessInfo processInfo] environment] mutableCopy];
             env[@"AI_USAGE_HUB_DATA_DIR"] = dataDir;
             env[@"AI_USAGE_HUB_LAUNCH_AT_LOGIN"] = launchFlag;
@@ -379,29 +544,45 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 
             NSPipe *pipe = [NSPipe pipe];
             task.standardOutput = pipe;
-            task.standardError = [NSPipe pipe];
+            task.standardError = [NSFileHandle fileHandleWithNullDevice];
 
             if ([task launchAndReturnError:nil]) {
                 NSData *outData = [[pipe fileHandleForReading] readDataToEndOfFile];
                 [task waitUntilExit];
                 if (outData.length > 0) {
                     id obj = [NSJSONSerialization JSONObjectWithData:outData options:0 error:nil];
-                    if ([obj isKindOfClass:[NSDictionary class]]) parsedJson = obj;
+                    if ([obj isKindOfClass:[NSDictionary class]]) {
+                        // Keep large row arrays off the main thread. WebKit can parse the
+                        // engine's original JSON directly, including on settings changes.
+                        NSData *summary = outData;
+                        parsedJson = obj;
+                        if (parsedJson[@"explorer"]) {
+                            explorerJSON = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding];
+                            NSMutableDictionary *compact = parsedJson.mutableCopy;
+                            [compact removeObjectForKey:@"explorer"];
+                            parsedJson = compact;
+                            summary = [NSJSONSerialization dataWithJSONObject:compact options:0 error:nil];
+                        }
+                        dashboardJSON = [[NSString alloc] initWithData:summary encoding:NSUTF8StringEncoding];
+                    }
                 }
             }
         } @finally {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.engineInFlight = NO;
-                if (parsedJson) {
+                if (parsedJson && dashboardJSON && [totalFrom isEqualToString:[self totalFrom]]) {
                     self.latestPayload = parsedJson;
+                    self.dashboardJSON = dashboardJSON;
+                    self.explorerJSON = (self.explorerWindow.isVisible || self.pendingSelection) ? explorerJSON : nil;
                     [self updateMenuBarTitle];
-                    if ([self isDashboardVisible]) {
-                        [self pushToWebView];
-                    }
+                    if ([self isDashboardVisible]) [self pushToView:self.webView];
+                    if (self.explorerWindow.isVisible || self.pendingSelection) [self pushToView:self.explorerWebView];
                 }
-                if (self.pendingForceSync) {
+                if (self.pendingForceSync || self.pendingRefresh) {
+                    BOOL sync = self.pendingForceSync;
                     self.pendingForceSync = NO;
-                    [self refreshDataWithSync:YES];
+                    self.pendingRefresh = NO;
+                    [self refreshDataWithSync:sync];
                 }
             });
         }
@@ -409,6 +590,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 }
 
 - (void)updateMenuBarTitle {
+    BOOL isEn = [self.uiLang isEqualToString:@"en"];
+    self.explorerWindow.title = isEn ? @"AI Usage Hub" : @"AI 编程用量";
+    self.fallbackWindow.title = isEn ? @"AI Coding Usage Hub" : @"AI 编程全平台看板";
     if (!self.latestPayload || !self.statusItem.button) return;
     NSDictionary *scopes = self.latestPayload[@"scopes"];
     NSDictionary *scObj = scopes[self.barScope] ?: scopes[@"all"];
@@ -417,7 +601,6 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     double today = [ranges[@"today"][@"actualUSD"] doubleValue];
     double h24   = [ranges[@"24h"][@"actualUSD"] doubleValue];
     double month = [ranges[@"month"][@"actualUSD"] doubleValue];
-    BOOL isEn = [self.uiLang isEqualToString:@"en"];
 
     NSArray<NSDictionary *> *parts = nil;
     if ([self.barStyle isEqualToString:@"compact_today"]) {
@@ -439,9 +622,6 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     NSString *txt = [plainParts componentsJoinedByString:@" · "];
     NSStatusBarButton *button = self.statusItem.button;
     button.toolTip = [NSString stringWithFormat:@"AI Usage Hub · %@", txt];
-    if (self.fallbackWindow) {
-        self.fallbackWindow.title = isEn ? @"AI Coding Usage Hub" : @"AI 编程全平台看板";
-    }
     if (self.compactStatusItem || [self.barStyle isEqualToString:@"icon_only"]) {
         [self useCompactStatusItem];
         return;
@@ -457,28 +637,44 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     });
 }
 
-- (void)pushToWebView {
-    if (!self.pageLoaded || !self.latestPayload) return;
-    NSArray *args = @[
-        self.latestPayload,
+- (void)pushPreferencesToView:(WKWebView *)view {
+    if (!view || !(view == self.webView ? self.pageLoaded : self.explorerLoaded)) return;
+    [view callAsyncJavaScript:@"window.AUH_PREFS = prefs; window.applyPreferences?.(prefs);"
+        arguments:@{@"prefs": self.preferences} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+- (void)pushSettings {
+    [self updateMenuBarTitle];
+    [self pushToView:self.webView];
+    [self pushToView:self.explorerWebView];
+}
+
+- (void)pushToView:(WKWebView *)view {
+    BOOL explorer = view == self.explorerWebView;
+    NSString *json = explorer ? self.explorerJSON : self.dashboardJSON;
+    if (!view || !json || !(explorer ? self.explorerLoaded : self.pageLoaded)) return;
+    NSArray *settings = @[
         self.barStyle ?: @"compact_month",
         @(self.showInDock),
         @(self.statusOccluded),
         self.barScope ?: @"all",
         self.uiLang ?: @"en"
     ];
-    NSData *data = [NSJSONSerialization dataWithJSONObject:args options:0 error:nil];
-    if (!data) return;
-    NSString *argsJson = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    NSString *js = [NSString stringWithFormat:@"window.updateDashboard && window.updateDashboard.apply(window, %@);", argsJson];
-    [self.webView evaluateJavaScript:js completionHandler:nil];
+    // Consume each drill-down once, after both the page and detailed snapshot are ready.
+    NSDictionary *selection = explorer ? self.pendingSelection : nil;
+    if (selection) self.pendingSelection = nil;
+    [view callAsyncJavaScript:@"window.updateDashboard(JSON.parse(json), ...settings);"
+                               "if (selection) window.applySelection(selection);"
+        arguments:@{@"json": json, @"settings": settings, @"selection": selection ?: NSNull.null}
+        inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
-- (void)openXaiCSV {
+- (void)openXaiCSVFromExplorer:(BOOL)fromExplorer {
     if (self.xaiImportInProgress) return;
     self.xaiImportInProgress = YES;
     BOOL isEnglish = [self.uiLang isEqualToString:@"en"];
     NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     panel.allowsMultipleSelection = NO;
     panel.canChooseDirectories = NO;
     panel.canChooseFiles = YES;
@@ -495,7 +691,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         NSString *csvPath = panel.URL.path;
         if (response != NSModalResponseOK || !csvPath) {
             self.xaiImportInProgress = NO;
-            [self presentDashboard];
+            if (!fromExplorer) [self presentDashboard];
             return;
         }
         NSString *engine = [self.resDir stringByAppendingPathComponent:@"engine.py"];
@@ -528,6 +724,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.xaiImportInProgress = NO;
                 NSAlert *alert = [NSAlert new];
+                alert.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
                 if (success) {
                     alert.messageText = isEnglish ? @"xAI CSV imported" : @"xAI CSV 导入完成";
                     long inserted = [result[@"imported"] integerValue];
@@ -543,7 +740,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
                         (isEnglish ? @"The usage engine returned no result." : @"统计引擎未返回导入结果。");
                 }
                 [alert runModal];
-                [self presentDashboard];
+                if (self.engineInFlight) self.pendingRefresh = YES;
+                if (fromExplorer) [self refreshDataWithSync:NO];
+                else [self presentDashboard];
             });
         });
     }];
@@ -551,12 +750,37 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (!message.frameInfo.isMainFrame) return;
+    if (!message.frameInfo.isMainFrame || !message.webView) return;
+    BOOL fromExplorer = message.webView == self.explorerWebView;
+    if (!fromExplorer && message.webView != self.webView) return;
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *body = message.body;
     NSString *action = body[@"action"];
+    if (![action isKindOfClass:NSString.class]) return;
 
-    if ([action isEqualToString:@"dashboardHeight"]) {
+    if ([action isEqualToString:@"openExplorer"] && !fromExplorer) {
+        NSDictionary *requested = [body[@"value"] isKindOfClass:NSDictionary.class] ? body[@"value"] : @{};
+        NSMutableDictionary *selection = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"scope", @"account", @"range", @"gran", @"metric", @"view", @"section"]) {
+            id value = requested[key];
+            if ([value isKindOfClass:NSString.class] || value == NSNull.null) selection[key] = value;
+        }
+        [self openExplorer:selection];
+    } else if ([action isEqualToString:@"setPreferences"]) {
+        NSDictionary *prefs = body[@"value"];
+        if (![prefs isKindOfClass:NSDictionary.class] || ![NSJSONSerialization isValidJSONObject:prefs]
+            || ![NSPropertyListSerialization propertyList:prefs isValidForFormat:NSPropertyListBinaryFormat_v1_0]
+            || [self.preferences isEqualToDictionary:prefs]) return;
+        NSString *oldTotalFrom = [self totalFrom];
+        self.preferences = prefs;
+        [NSUserDefaults.standardUserDefaults setObject:prefs forKey:@"preferencesV1"];
+        [self pushPreferencesToView:self.webView];
+        [self pushPreferencesToView:self.explorerWebView];
+        if (![oldTotalFrom isEqualToString:[self totalFrom]]) {
+            if (self.engineInFlight) self.pendingRefresh = YES;
+            else [self refreshDataWithSync:NO];
+        }
+    } else if ([action isEqualToString:@"dashboardHeight"] && !fromExplorer) {
         NSNumber *number = [body[@"value"] isKindOfClass:[NSNumber class]] ? body[@"value"] : nil;
         CGFloat height = ceil(number.doubleValue);
         if (height >= 100.0 && height <= 10000.0 && fabs(self.dashboardHeight - height) >= 1.0) {
@@ -572,7 +796,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         if ([val isKindOfClass:[NSString class]] && val.length > 0) {
             self.uiLang = val;
             [[NSUserDefaults standardUserDefaults] setObject:val forKey:@"uiLangV2"];
-            [self updateMenuBarTitle];
+            [self pushSettings];
         }
     } else if ([action isEqualToString:@"setBarStyle"]) {
         NSString *val = body[@"value"];
@@ -580,14 +804,14 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
             self.barStyle = val;
             self.compactStatusItem = NO;
             [[NSUserDefaults standardUserDefaults] setObject:val forKey:@"barStyleV2"];
-            [self updateMenuBarTitle];
+            [self pushSettings];
         }
     } else if ([action isEqualToString:@"setBarScope"]) {
         NSString *val = body[@"value"];
         if ([val isKindOfClass:[NSString class]] && val.length > 0) {
             self.barScope = val;
             [[NSUserDefaults standardUserDefaults] setObject:val forKey:@"barScopeV2"];
-            [self updateMenuBarTitle];
+            [self pushSettings];
         }
     } else if ([action isEqualToString:@"setShowInDock"]) {
         BOOL show = [body[@"value"] boolValue];
@@ -595,12 +819,14 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         [[NSUserDefaults standardUserDefaults] setBool:show forKey:@"showInDock"];
         [NSApp setActivationPolicy:show ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
         if (show) [NSApp activateIgnoringOtherApps:YES];
+        [self pushSettings];
     } else if ([action isEqualToString:@"setLaunchAtLogin"]) {
         BOOL enabled = [body[@"value"] boolValue];
         [self setLaunchAtLogin:enabled];
+        if (self.engineInFlight) self.pendingRefresh = YES;
         [self refreshDataWithSync:NO];
     } else if ([action isEqualToString:@"importXaiCsv"]) {
-        if (message.frameInfo.isMainFrame) [self openXaiCSV];
+        [self openXaiCSVFromExplorer:fromExplorer];
     } else if ([action isEqualToString:@"openPricing"]) {
         NSString *p = [self.dataDir stringByAppendingPathComponent:@"pricing.json"];
         [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:p]];

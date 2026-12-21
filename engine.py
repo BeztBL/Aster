@@ -1830,7 +1830,24 @@ def apply_codex_profile_days(ledger_convs, now_local):
     return additions
 
 
-def compute_payload(force_or_sync=False, include_xai_events=False, include_conversations=False):
+# Indexed explorer rows are only built for the full dashboard. Keep this wire
+# format in sync with the reader; never serialize ledger entries or raw IDs.
+# v1: epoch seconds, app/account/model/conversation indices (-1 when absent),
+# flags, proof index, steps, input/read/write/output tokens, actual/uncached USD,
+# optionally followed by images, video seconds, image inputs and video inputs.
+EXPLORER_PROOFS = ("", "event", "provider", "switch", "quota", "session", "unresolved", "profile")
+EXPLORER_TIME_ESTIMATED = 1
+EXPLORER_SUMMARY = 2
+EXPLORER_PROFILE = 4
+EXPLORER_UNPRICED = 8
+EXPLORER_FALLBACK = 16
+EXPLORER_MODEL_INFERRED = 32
+EXPLORER_CODEX_ESTIMATE = 64
+EXPLORER_ARCHIVED = 128
+
+
+def compute_payload(force_or_sync=False, include_xai_events=False, include_conversations=False,
+                    include_explorer=False, total_from=""):
     os.makedirs(BASE_DIR, mode=0o700, exist_ok=True)
     with closing(sqlite3.connect(PRICE_HISTORY_PATH, timeout=20)) as db:
         now_local, snapshot = prepare_daily_prices(db, force_or_sync)
@@ -1842,23 +1859,36 @@ def compute_payload(force_or_sync=False, include_xai_events=False, include_conve
         ledger_convs.update(xai_entries)
         live_ids.update(xai_entries)
         return build_payload(DailyPriceResolver(db), snapshot, now_local, ledger_convs, live_ids,
-                             include_xai_events=include_xai_events, include_conversations=include_conversations)
+                             include_xai_events=include_xai_events, include_conversations=include_conversations,
+                             include_explorer=include_explorer, total_from=total_from)
+
+
+def total_start(value, tz):
+    """Validate a compact dashboard preference and include the entire local start day."""
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value):
+        try:
+            return value, datetime.fromisoformat(value).replace(tzinfo=tz).timestamp()
+        except ValueError:
+            pass
+    return "", 0.0
 
 
 def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
-                  include_xai_events=False, include_conversations=False):
+                  include_xai_events=False, include_conversations=False, include_explorer=False,
+                  total_from=""):
     or_cache = price_snapshot["catalog"]
     local_cfg = price_snapshot["localConfig"]
     local_tz = now_local.tzinfo
     now_epoch = now_local.timestamp()
 
     today_midnight = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    total_from, total_start_ep = total_start(total_from, local_tz)
     range_defs = {
         "today": today_midnight.timestamp(),
         "24h": now_epoch - 86400.0,
         "7d": (today_midnight - timedelta(days=6)).timestamp(),
         "month": now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp(),
-        "all": 0.0,
+        "all": total_start_ep,
     }
 
     privacy = bool(os.environ.get("AI_USAGE_HUB_PRIVACY") == "1" or local_cfg.get("privacyMode"))
@@ -1932,6 +1962,9 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
     codex_sub_scopes = [f"codex::{ak}" for ak in codex_accounts]
     all_scopes = scopes + codex_sub_scopes
     builders = {sc: {rk: empty_period_builder() for rk in range_defs} for sc in all_scopes}
+    # dailySeries retains its lifetime carry, even if the compact total starts
+    # inside or before the chart's 120-day lookback window.
+    prior_tokens = dict.fromkeys(all_scopes, 0)
     recent_events = {sc: [] for sc in all_scopes}
     activity = {sc: {"tokens5m": 0, "steps5m": 0, "lastAt": None} for sc in all_scopes}
     seven_days_ago_ep = range_defs["7d"]
@@ -1965,6 +1998,12 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
 
     conv_rows = []
     xai_events = []
+    if include_explorer:
+        explorer_apps = {app: idx for idx, app in enumerate(APP_LABELS)}
+        explorer_accounts = {key: idx for idx, key in enumerate(codex_accounts)}
+        explorer_models = {}
+        explorer_rows = []
+        explorer_sessions = []
     counts_by_app = {k: 0 for k in APP_LABELS}
     archived_count = 0
 
@@ -1985,6 +2024,14 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         is_archived = lid not in live_ids
         if is_archived:
             archived_count += 1
+        if include_explorer:
+            conversation_index = -1
+            if not is_xai and not profile:
+                # Positions may shift on refresh. A stable opaque reference lets
+                # the dashboard keep the selected conversation across snapshots.
+                conversation_index = len(explorer_sessions)
+                identity = f"{app}\0{lid}".encode("utf-8", errors="replace")
+                explorer_sessions.append(hashlib.sha256(identity).hexdigest()[:24])
 
         c_in = c_cr = c_cw = c_out = c_steps = 0
         c_act = c_unc = 0.0
@@ -2078,9 +2125,34 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
 
             # A daily top-up, DB summary or file modification time cannot
             # establish when an individual request took place.
-            timed_event = not (profile or estimated or snapshot or s.get("timeEstimated")
-                               or (app == "dsh" and s.get("k") == "init" and sc_cnt > 1))
+            summary = estimated or snapshot or (app == "dsh" and s.get("k") == "init" and sc_cnt > 1)
+            timed_event = not (profile or summary or s.get("timeEstimated"))
+            if include_explorer:
+                # Index the very same filtered, attributed and priced steps as the
+                # range builders, including dates outside the small chart window.
+                flags = ((EXPLORER_TIME_ESTIMATED if s.get("timeEstimated") else 0)
+                         | (EXPLORER_SUMMARY if summary else 0)
+                         | (EXPLORER_PROFILE if profile else 0)
+                         | (EXPLORER_UNPRICED if is_unpriced else 0)
+                         | (EXPLORER_FALLBACK if is_fb else 0)
+                         | (EXPLORER_MODEL_INFERRED if model_inferred else 0)
+                         | (EXPLORER_CODEX_ESTIMATE if estimated else 0)
+                         | (EXPLORER_ARCHIVED if is_archived else 0))
+                # Preserve subsecond boundaries and unrounded prices for regrouping.
+                row = [
+                    int(ep) if ep.is_integer() else ep, explorer_apps[app],
+                    explorer_accounts[account_key] if account_keys else -1,
+                    explorer_models.setdefault(disp, len(explorer_models)),
+                    conversation_index,
+                    flags, EXPLORER_PROOFS.index(proof or ""), sc_cnt,
+                    inp, cr, cw, out, act, unc,
+                ]
+                if media:
+                    row.extend(media.get(k, 0) for k in ("images", "videoSeconds", "imageInputs", "videoInputs"))
+                explorer_rows.append(row)
             for target_sc in entry_targets:
+                if ep < total_start_ep:
+                    prior_tokens[target_sc] += token_count
                 if timed_event and token_count > 0 and ep > 0:
                     recent = activity[target_sc]
                     if ep > (recent["lastAt"] or 0):
@@ -2277,7 +2349,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         all_b = builders[sc]["all"]
         grand_tot = all_b["inputTokens"] + all_b["cacheReadTokens"] + all_b["cacheWriteTokens"] + all_b["outputTokens"]
         series_tot = sum(daily_by_scope[sc][dk]["totalTokens"] for dk in daily_keys)
-        running_cum = max(0, grand_tot - series_tot)
+        running_cum = max(0, grand_tot + prior_tokens[sc] - series_tot)
         series = []
         for dk in daily_keys:
             ditem = daily_by_scope[sc][dk]
@@ -2297,6 +2369,9 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
             )
         evs = recent_events[sc]
         month_slice = [x for x in series if x["date"].startswith(month_prefix)]
+        total_series = series if not total_from else [
+            dict(d, cumTokens=d["cumTokens"] - prior_tokens[sc]) for d in series if d["date"] >= total_from
+        ]
         built_scope = {
             "activity": activity[sc],
             "ranges": {rk: finalize_builder(builders[sc][rk]) for rk in range_defs},
@@ -2311,8 +2386,8 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                 "d7_6h": build_subday_series(evs, (today_midnight - timedelta(days=6)).timestamp(), 21600, 28, "7d"),
                 "d7_1d": rewindow_daily(series[-7:]),
                 "month_1d": rewindow_daily(month_slice),
-                "all_30d": rewindow_daily(series[-30:]),
-                "all_1d": series,
+                "all_30d": rewindow_daily(total_series[-30:]),
+                "all_1d": total_series,
             },
         }
         if sc.startswith("codex::"):
@@ -2336,8 +2411,21 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         if account and not privacy:
             row["accountSuffix"] = account_suffix(account)
 
+    if include_explorer:
+        explorer_rows.sort(key=lambda row: row[0])
+        explorer = {
+            "version": 1,
+            "utcOffsetSeconds": int((now_local.utcoffset() or timedelta()).total_seconds()),
+            "apps": list(explorer_apps),
+            "accounts": [public_keys[key] for key in explorer_accounts],
+            "models": list(explorer_models),
+            "sessions": explorer_sessions,
+            "proofs": list(EXPLORER_PROOFS),
+            "rows": explorer_rows,
+        }
     return {
         "asOf": now_epoch,
+        "totalFrom": total_from,
         "updatedAt": now_local.strftime("%H:%M:%S"),
         "orSyncedAt": or_cache.get("syncedAt", ""),
         "orModelCount": or_cache.get("modelCount", 0),
@@ -2356,6 +2444,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         "codexAccountScopes": codex_account_scopes,
         "detectedSources": detected_sources,
         "ranges": scopes_out["all"]["ranges"],
+        **({"explorer": explorer} if include_explorer else {}),
         **({"conversations": conv_rows} if include_conversations else {}),
         **({"xaiEvents": sorted(xai_events, key=lambda row: row[0], reverse=True)} if include_xai_events else {}),
     }
@@ -2436,6 +2525,99 @@ def xai_event_section(events):
 </section>"""
 
 
+def _report_appearance():
+    """Keep exported ledgers portable. Only the Mac bundle ships the glass artwork."""
+    default = ("", "⚡")
+    if sys.platform != "darwin" or not os.path.isfile(os.path.join(RES_DIR, "cosmos.css")):
+        return default
+    import base64
+    try:
+        with open(os.path.join(RES_DIR, "assets", "orbit.jpg"), "rb") as source:
+            icon = base64.b64encode(source.read()).decode("ascii")
+    except OSError:
+        return default
+    # Embed the grain once. The ledger also works without a complete artwork bundle.
+    grain = "none"
+    try:
+        with open(os.path.join(RES_DIR, "assets", "frost.png"), "rb") as source:
+            grain = 'url("data:image/png;base64,' + base64.b64encode(source.read()).decode("ascii") + '")'
+    except OSError:
+        pass
+    styles = """
+  html {background:#0b101a; color-scheme:dark; --grain:__GRAIN__; --rule:#d5e1f318; --ice:#bfdeec}
+  body {--face:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif; font-family:var(--face);
+    font-variant-numeric:tabular-nums; font-optical-sizing:auto; -webkit-font-smoothing:antialiased;
+    background:none; color:#e3e9f1; line-height:1.55; margin:30px auto 46px}
+  body::before {content:""; position:fixed; z-index:-1; inset:0; pointer-events:none;
+    background:
+      radial-gradient(ellipse 134% 510px at 91% var(--horizon-y,622px),#0c121e52 94%,#44739646 99%,#9ac8de66 99.7%,#6e9dc72b 100%,transparent 108%),
+      radial-gradient(ellipse 45% 260px at 83% 13%,#47668d59,transparent),
+      radial-gradient(ellipse 43% 67% at 97% 96%,#594f763d,transparent),
+      radial-gradient(ellipse 41% 53% at 2% 45%,#4f6a7833,transparent),
+      linear-gradient(155deg,#090f19,#151d2b 52%,#0a0e18)}
+  h1 {display:flex; align-items:center; gap:12px; margin:0 0 12px; line-height:1.35; font-weight:580}
+  h1 img {border-radius:24%; outline:1px solid var(--rule)}
+  h2 {margin:26px 0 13px; font-size:17px; font-weight:540}
+  .meta {color:#b4c2d2; line-height:1.75; margin:8px 0 14px}
+  .meta b,.highlight,#xai-count {color:var(--ice); font-weight:560}
+  .cards,.ledger,.event-tools :is(select,input,button) {
+    border:1px solid #d5e1f31c; border-top-color:#e4eef82b;
+    background:var(--grain) 0 0/128px 128px repeat,
+               linear-gradient(125deg,#9fb5c912,transparent 48%,#b2bdcb08), #18222f87;
+    -webkit-backdrop-filter:blur(24px) saturate(88%); backdrop-filter:blur(24px) saturate(88%);
+    box-shadow:0 10px 30px #02060c26; border-radius:18px}
+  .cards {gap:0; grid-template-columns:repeat(6,minmax(0,1fr)); margin:22px 0 16px; padding:6px 0}
+  .card {background:none; border:0; border-radius:0; padding:12px 16px; overflow-wrap:anywhere; position:relative}
+  .card+.card::before {content:""; position:absolute; inset:15px auto 15px 0; width:1px; background:var(--rule)}
+  .card .k {color:#c9d3de; margin-bottom:5px}
+  .card .v {font-family:"Avenir Next",var(--face); font-size:clamp(20px,2vw,26px); font-weight:500; letter-spacing:-.035em; color:#f4f6fa}
+  .card .s {color:#abbacc; font-size:11.5px; text-wrap:balance}
+  .ledger {overflow:auto; margin:12px 0 20px}
+  table {margin:0; background:none; border:0; border-radius:0}
+  th,td {padding:12px 12px; border-bottom:1px solid var(--rule)}
+  th,.num,.app-pill {white-space:nowrap}
+  th {color:#c1cbd9; background:#a6bcd10a; font-size:12px; font-weight:540}
+  tbody tr:last-child td {border:0}
+  tbody tr:hover,.event-tools button:enabled:hover {background-color:#b7cfef10}
+  .title,.badge {overflow-wrap:anywhere}
+  .title {min-width:155px}
+  .sub,.muted {color:#a9b7c7}
+  .badge {display:inline-block; min-width:115px; padding:0; background:none; color:#c4cfe0; font-size:12px; line-height:1.65}
+  .arch {background:#e1ba890f; color:#eed5b6}
+  .app-pill {background:none; padding:0; font-size:12.5px; font-weight:500}
+  .app-agy {color:#dfbdd0}
+  .app-claude {color:#eac6a6}
+  .app-codex {color:#a3d8cd}
+  .app-gemini {color:#c6c2e7}
+  .app-dsh {color:#b1cdee}
+  .app-xai {color:#d6dce7}
+  .event-tools :is(select,input,button) {padding:7px 11px; border-radius:9px; box-shadow:none}
+  .event-tools :focus-visible {outline:2px solid var(--ice); outline-offset:2px}
+  .event-tools button:enabled {cursor:pointer}
+  @media(min-width:1151px) and (max-width:1210px) {.card {padding-inline:10px}}
+  @media(max-width:1150px) {
+    body::before {--horizon-y:654px}
+    .cards {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .card:nth-child(4)::before {display:none}
+    .card:nth-child(n+4) {border-top:1px solid var(--rule)}
+  }
+  @media(max-width:630px) {
+    body::before {opacity:.62; --horizon-y:717px}
+    .cards {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .card {padding:11px}
+    .card:nth-child(4)::before {display:block}
+    .card:nth-child(odd)::before {display:none}
+    .card:nth-child(3) {border-top:1px solid var(--rule)}
+    h1 {font-size:18px}
+  }
+  @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+    body::before {display:none}
+    .cards,.ledger,.event-tools :is(select,input,button) {background:#151f2e; -webkit-backdrop-filter:none; backdrop-filter:none}
+  }
+""".replace("__GRAIN__", grain)
+    return styles, f'<img width="35" height="35" alt="" src="data:image/jpeg;base64,{icon}">'
+
+
 def write_html_report(payload):
     all_s = payload["scopes"]["all"]["ranges"]["all"]
     mon_s = payload["scopes"]["all"]["ranges"]["month"]
@@ -2509,6 +2691,12 @@ def write_html_report(payload):
             "<table><thead><tr><th>日期</th><th class='num'>官网 Token</th><th class='num'>本机日志 Token</th>"
             "<th class='num'>补入 Token</th><th class='num'>等效金额</th></tr></thead><tbody>" + entries + "</tbody></table>")
 
+    styles, mark = _report_appearance()
+    table_start, table_end = ('<div class="ledger"><table>', '</table></div>') if styles else ("<table>", "</table>")
+    xai_html = xai_event_section(payload.get("xaiEvents", []))
+    if styles:
+        profile_html = profile_html.replace("<table>", table_start).replace("</table>", table_end)
+        xai_html = xai_html.replace("<table>", table_start).replace("</table>", table_end)
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2544,17 +2732,17 @@ def write_html_report(payload):
   .arch {{ background: #3b2f1e; color: #fbbf24; padding: 2px 6px; border-radius: 4px; font-size: 10px; margin-left: 6px; }}
   .highlight {{ color: #6ee7b7; font-weight: 600; }}
   .muted {{ color: #8c95aa; }}
-</style>
+{styles}</style>
 </head>
 <body>
-  <h1>⚡ 全平台 AI 编程工具本地 Token 总账本</h1>
+  <h1>{mark} 全平台 AI 编程工具本地 Token 总账本</h1>
   <div class="meta">生成时间：{datetime.now().strftime("%Y-%m-%d %H:%M:%S")} · OpenRouter 价格表：{payload['orSyncedAt'] or "离线估算"} ({payload['orModelCount']} 个模型) · 历史按日锁价 · 全平台累计等效 API 价值：<b>${all_s['actualUSD']:.2f}</b>（本月 ${mon_s['actualUSD']:.2f}，无缓存原始标价 ${all_s['uncachedUSD']:.2f}）</div>
   <div class="cards">{''.join(app_cards)}</div>
   {"<p class='meta'>† 等效金额汇总已匹配报价的记录。未标型号的 Grok Bot 和 Imagine 文本按 Grok 4.7 折算。</p>" if payload.get("xaiEvents") else ""}
   {profile_html}
-  {xai_event_section(payload.get("xaiEvents", []))}
+  {xai_html}
   <h2>会话 / 账单摘要</h2>
-  <table>
+  {table_start}
     <thead>
       <tr>
         <th>工具</th>
@@ -2570,7 +2758,7 @@ def write_html_report(payload):
       </tr>
     </thead>
     <tbody>{''.join(trs)}</tbody>
-  </table>
+  {table_end}
 </body>
 </html>"""
     atomic_write_text(REPORT_HTML_PATH, html)
@@ -2590,10 +2778,18 @@ if __name__ == "__main__":
         sys.exit(0)
     force_sync = "--sync-or" in sys.argv
     export_html = "--html" in sys.argv or "--export-html" in sys.argv
+    explore = "--explorer" in sys.argv and not export_html and "--cli" not in sys.argv
+    total_from = ""
+    if "--total-from" in sys.argv and not export_html and "--cli" not in sys.argv:
+        pos = sys.argv.index("--total-from") + 1
+        if pos < len(sys.argv):
+            total_from = sys.argv[pos]
     payload = compute_payload(
         force_or_sync=force_sync,
         include_xai_events=export_html,
         include_conversations=export_html,
+        include_explorer=explore,
+        total_from=total_from,
     )
     if export_html:
         print(write_html_report(payload))
@@ -2605,4 +2801,4 @@ if __name__ == "__main__":
             recent = payload["scopes"][sc]["activity"]["tokens5m"]
             print(f"[{name:16s}] 本月=${r_mon['actualUSD']:6.2f} | 累计=${r_all['actualUSD']:6.2f} (无缓存=${r_all['uncachedUSD']:7.2f}) | 总Token={r_all['totalTokens']:,} | 近5分钟={recent:,}")
     else:
-        print(json.dumps(payload, ensure_ascii=False))
+        print(json.dumps(payload, ensure_ascii=False, separators=(",", ":") if explore else None))

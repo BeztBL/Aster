@@ -56,15 +56,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Package Windows (.zip) and Linux (.tar.gz)
         run: |
+          common=(compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py
+                  dashboard.html explorer.html desktop_bridge.js preferences.js cosmos.css pricing.default.json README.md LICENSE)
+          assets=(assets/app.png assets/orbit.jpg assets/alpine.jpg assets/frost.png)
           mkdir -p stage-win/AIUsageHub-Windows/assets stage-win/AIUsageHub-Windows/scripts/windows
-          cp compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py windows_app.py dashboard.html pricing.default.json Install_AIUsageHub_Windows.bat README.md LICENSE stage-win/AIUsageHub-Windows/
-          cp assets/app.png stage-win/AIUsageHub-Windows/assets/
+          cp "${common[@]}" windows_app.py Install_AIUsageHub_Windows.bat stage-win/AIUsageHub-Windows/
+          cp "${assets[@]}" assets/app.ico stage-win/AIUsageHub-Windows/assets/
           cp scripts/windows/*.ps1 stage-win/AIUsageHub-Windows/scripts/windows/
           (cd stage-win && zip -r ../AIUsageHub-Windows.zip AIUsageHub-Windows)
 
           mkdir -p stage-lin/AIUsageHub-Linux/assets stage-lin/AIUsageHub-Linux/scripts/linux
-          cp compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py linux_app.py dashboard.html pricing.default.json install.sh README.md LICENSE stage-lin/AIUsageHub-Linux/
-          cp assets/app.png stage-lin/AIUsageHub-Linux/assets/
+          cp "${common[@]}" linux_app.py install.sh stage-lin/AIUsageHub-Linux/
+          cp "${assets[@]}" stage-lin/AIUsageHub-Linux/assets/
           cp scripts/linux/install.sh stage-lin/AIUsageHub-Linux/scripts/linux/
           chmod +x stage-lin/AIUsageHub-Linux/install.sh stage-lin/AIUsageHub-Linux/scripts/linux/install.sh
           tar -czf AIUsageHub-Linux.tar.gz -C stage-lin AIUsageHub-Linux
@@ -75,10 +78,61 @@ jobs:
             AIUsageHub-Windows.zip
             AIUsageHub-Linux.tar.gz
 
+  verify-windows:
+    name: Verify packaged Windows installer
+    needs: package-windows-linux
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AIUsageHub-Windows-Linux
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the ZIP and exercise the loopback dashboard
+        shell: powershell
+        env:
+          AI_USAGE_HUB_NO_TRAY: "1"
+          AI_USAGE_HUB_OFFLINE: "1"
+        run: |
+          $env:AI_USAGE_HUB_DATA_DIR = Join-Path $env:RUNNER_TEMP "AI Usage Hub"
+          Expand-Archive AIUsageHub-Windows.zip -DestinationPath .
+          .\AIUsageHub-Windows\scripts\windows\install.ps1 -NoLaunch -NoShortcuts
+          $program = Join-Path $env:AI_USAGE_HUB_DATA_DIR "program"
+          $entry = Join-Path $program "windows_app.py"
+          if (-not (Test-Path "$program\assets\app.ico")) { throw "Missing application icon" }
+          try {
+              $url = & python -B $entry --url
+              if ($LASTEXITCODE -ne 0 -or $url -notmatch '^http://127\.0\.0\.1:\d+/#key=') { throw "Could not start the dashboard" }
+              $base = $url.Split('#')[0]
+              foreach ($path in @("", "explorer.html", "dashboard.html", "desktop_bridge.js", "preferences.js",
+                                  "cosmos.css", "assets/alpine.jpg", "assets/orbit.jpg", "assets/frost.png")) {
+                  $response = Invoke-WebRequest -UseBasicParsing -Uri ($base + $path) -TimeoutSec 10
+                  if ($response.StatusCode -ne 200 -or -not $response.Content.Length) { throw "Missing resource $path" }
+              }
+          } finally {
+              & python -B $entry --stop
+              if ($LASTEXITCODE -ne 0) { throw "Could not stop the dashboard" }
+          }
+
+      - name: Test the installed dashboard and live preview in Edge
+        shell: pwsh
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          if ($LASTEXITCODE -ne 0) { throw "Unable to install browser test dependency" }
+          $env:CHROME_PATH = Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path $env:CHROME_PATH)) {
+              $env:CHROME_PATH = Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe"
+          }
+          $env:AUH_TEST_PROGRAM = Join-Path $env:RUNNER_TEMP "AI Usage Hub\program"
+          node tests/desktop_smoke.cjs
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package-macos, package-windows-linux]
+    needs: [package-macos, verify-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

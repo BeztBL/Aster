@@ -70,9 +70,12 @@ async function check(browser, lang, colorScheme, width, bridge) {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/') return route.fulfill({ path: dashboard });
+    if (url.pathname === '/desktop_bridge.js') return route.fulfill({ path: path.join(path.dirname(dashboard), 'desktop_bridge.js') });
     if (url.pathname === '/api/usage') return route.fulfill({ json: data });
     return route.abort();
   });
+  // Exercise the expanded legacy layout here. desktop_smoke.cjs runs the compact host.
+  await page.addInitScript(() => { window.AUH_COMPACT = false; });
   if (bridge) await page.addInitScript(() => {
     window.webkit = { messageHandlers: { bridge: { postMessage() {} } } };
   });

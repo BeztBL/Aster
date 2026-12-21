@@ -1,9 +1,11 @@
 """Cross-platform Windows & Linux desktop launcher, system tray host, and loopback dashboard."""
 import argparse
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -12,7 +14,7 @@ import tempfile
 import threading
 import time
 from urllib.error import URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 
@@ -37,6 +39,73 @@ SHORTCUT = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
 OPENER = build_opener(ProxyHandler({}))
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_LOG_BYTES = 1024 * 1024
+MAX_PREFERENCES = 64 * 1024
+PREFERENCES = DATA / ".dashboard-preferences.json"
+MODULES = {"showPayback", "showMix", "showRecent", "showSource", "showChart"}
+SELECTION = {"scope", "account", "range", "gran", "metric", "view", "section", "lang"}
+# Only these shipped, public resources may be loaded without a session key.
+STATIC = {
+    "/": ("dashboard.html", "text/html; charset=utf-8"),
+    "/dashboard.html": ("dashboard.html", "text/html; charset=utf-8"),
+    "/explorer.html": ("explorer.html", "text/html; charset=utf-8"),
+    "/preferences.js": ("preferences.js", "text/javascript; charset=utf-8"),
+    "/desktop_bridge.js": ("desktop_bridge.js", "text/javascript; charset=utf-8"),
+    "/cosmos.css": ("cosmos.css", "text/css; charset=utf-8"),
+    "/assets/orbit.jpg": ("assets/orbit.jpg", "image/jpeg"),
+    "/assets/alpine.jpg": ("assets/alpine.jpg", "image/jpeg"),
+    "/assets/frost.png": ("assets/frost.png", "image/png"),
+}
+
+
+def valid_fees(fees):
+    return isinstance(fees, dict) and all(
+        app in engine.APP_LABELS and type(fee) in (int, float) and 0 <= fee <= 999999.99
+        for app, fee in fees.items()
+    )
+
+
+def validate_preferences(settings):
+    """Keep the desktop file limited to fields consumed by preferences.js."""
+    if (not isinstance(settings, dict) or set(settings) - {"lang", "preferences"}
+            or ("lang" in settings and settings["lang"] not in ("zh", "en"))):
+        raise ValueError("Invalid dashboard settings.")
+    prefs = settings.get("preferences", {})
+    if not isinstance(prefs, dict) or set(prefs) - MODULES - {"glass", "platforms", "fees", "overrides", "totalFrom"}:
+        raise ValueError("Invalid dashboard preferences.")
+    if any(not isinstance(prefs[k], bool) for k in MODULES.intersection(prefs)):
+        raise ValueError("Invalid module toggle.")
+    if "glass" in prefs and (type(prefs["glass"]) is not int or not 0 <= prefs["glass"] <= 100):
+        raise ValueError("Invalid glass level.")
+    if "platforms" in prefs:
+        apps = prefs["platforms"]
+        if (not isinstance(apps, list) or not apps
+                or any(not isinstance(k, str) or k not in engine.APP_LABELS for k in apps)
+                or len(apps) != len(set(apps))):
+            raise ValueError("Invalid platform selection.")
+    start = prefs.get("totalFrom", "")
+    if start != "" and (not isinstance(start, str) or not start or start[0] == "0"
+                        or date.fromisoformat(start).isoformat() != start):
+        raise ValueError("Invalid start date.")
+    months = prefs.get("overrides", {})
+    if (not valid_fees(prefs.get("fees", {})) or not isinstance(months, dict)
+            or any(not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", k) or not valid_fees(v)
+                   for k, v in months.items())):
+        raise ValueError("Invalid subscription fees.")
+
+
+def read_preferences():
+    # Leave the choice to the browser's locale until the first language change.
+    defaults = {"preferences": {}, "lang": ""}
+    try:
+        with PREFERENCES.open("rb") as f:
+            raw = f.read(MAX_PREFERENCES + 1)
+        if len(raw) <= MAX_PREFERENCES:
+            saved = json.loads(raw)
+            validate_preferences(saved)
+            return {**defaults, **saved}
+    except (OSError, ValueError, RecursionError):
+        pass
+    return defaults
 
 
 def icon_path():
@@ -151,16 +220,18 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, body=b"", content="text/plain; charset=utf-8"):
+    def reply(self, status, body=b"", content="text/plain; charset=utf-8", *, preview=False):
         self.send_response(status)
         self.send_header("Content-Type", content)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if preview else "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        ancestors = "'self'" if preview else "'none'"
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                         "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+                         "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                         f"frame-ancestors {ancestors}; base-uri 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -187,8 +258,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return
         route = urlsplit(self.path).path
-        if route == "/":
-            return self.reply(200, (SOURCE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        if route in STATIC:
+            name, mime = STATIC[route]
+            try:
+                content = (SOURCE / name).read_bytes()
+            except OSError:
+                return self.reply(404, b"Missing dashboard resource.")
+            return self.reply(200, content, mime, preview=route == "/dashboard.html")
         if route == "/favicon.ico":
             ico = icon_path()
             return self.reply(200, ico.read_bytes() if ico.is_file() else b"", "image/png")
@@ -196,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/health":
             return self.reply(200, b"ok")
+        if route == "/api/preferences":
+            return self.use_engine(lambda: self.json(read_preferences()))
         if route == "/api/pricing":
             return self.reply(200, Path(engine.PRICING_PATH).read_bytes(), "application/json")
         if route == "/api/report":
@@ -213,18 +291,60 @@ class Handler(BaseHTTPRequestHandler):
         if route.path == "/api/quit":
             self.reply(200, b"ok")
             return self.server.quit()
-        if route.path == "/api/usage":
-            return self.use_engine(lambda: self.usage(force=route.query == "sync=1"))
+        if route.path in ("/api/usage", "/api/explorer"):
+            return self.use_engine(lambda: self.usage(force=route.query == "sync=1",
+                                                      explorer=route.path == "/api/explorer"))
+        if route.path == "/api/preferences":
+            return self.use_engine(self.save_preferences)
+        if route.path == "/api/open-explorer":
+            return self.use_engine(self.open_explorer)
         if route.path == "/api/import":
             return self.use_engine(self.import_file)
         if route.path == "/api/autostart":
             return self.use_engine(self.autostart)
         self.reply(404, b"Unknown route.")
 
-    def usage(self, force):
-        payload = engine.compute_payload(force_or_sync=force)
+    def usage(self, force, explorer):
+        settings = read_preferences()
+        payload = engine.compute_payload(force_or_sync=force, include_explorer=explorer,
+                                         total_from=settings["preferences"].get("totalFrom", ""))
         payload["launchAtLogin"] = is_autostart_enabled()
+        payload["desktopPreferences"] = settings
         self.json(payload)
+
+    def json_body(self, limit):
+        raw = bytearray()
+        self.body(limit, raw.extend)
+        try:
+            return json.loads(raw)
+        except RecursionError as exc:
+            raise ValueError("Invalid JSON.") from exc
+
+    def save_preferences(self):
+        update = self.json_body(MAX_PREFERENCES)
+        validate_preferences(update)
+        settings = read_preferences()
+        if "lang" in update:
+            settings["lang"] = update["lang"]
+        # Fee overrides are replaced as a whole so a deleted month stays deleted.
+        settings["preferences"].update(update.get("preferences", {}))
+        stored = settings if settings["lang"] else {"preferences": settings["preferences"]}
+        content = json.dumps(stored, separators=(",", ":"), allow_nan=False)
+        if len(content) > MAX_PREFERENCES:
+            raise ValueError("Too many settings.")
+        atomic_text(PREFERENCES, content)
+        self.json(settings)
+
+    def open_explorer(self):
+        selection = self.json_body(2048)
+        if (not isinstance(selection, dict) or set(selection) - SELECTION or
+                any(not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", v)
+                    for v in selection.values() if v is not None)):
+            raise ValueError("Invalid dashboard selection.")
+        fragment = urlencode({"key": self.server.token, **{k: v for k, v in selection.items() if v is not None}})
+        url = f"http://{self.server.expected_host}/explorer.html#{fragment}"
+        open_dashboard_url(url, explorer=True)
+        self.json({"opened": True})
 
     def use_engine(self, task):
         with self.server.engine_lock:
@@ -288,24 +408,29 @@ def find_windows_app_browser():
     return next((p for p in candidates if p and os.path.isfile(p)), None)
 
 
-def open_dashboard_url(url):
+def open_dashboard_url(url, *, explorer=False):
     if IS_WINDOWS:
         browser = find_windows_app_browser()
         if browser:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            size = "1160,800" if explorer else "450,780"
             subprocess.Popen(
-                [browser, f"--app={url}", "--window-size=450,780"],
+                [browser, f"--app={url}", f"--window-size={size}"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=flags,
             )
             return
-        webbrowser.open(url)
+        if not webbrowser.open(url):
+            raise OSError("Unable to open the dashboard in a browser.")
         return
     opener = shutil.which("xdg-open")
     if opener and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, start_new_session=True)
+    elif explorer:
+        if not webbrowser.open(url):
+            raise OSError("Unable to open the full dashboard in a browser.")
     else:
         print("Open this URL in a browser on this machine:\n" + url)
 

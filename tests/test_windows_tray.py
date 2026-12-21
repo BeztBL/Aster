@@ -1,0 +1,49 @@
+"""Exercise the real Win32 message loop without launching a browser or reading usage data."""
+import os
+import threading
+import time
+import unittest
+
+
+@unittest.skipUnless(os.name == "nt", "Win32 message loop")
+class WindowsTrayTests(unittest.TestCase):
+    def test_tray_dispatches_open_ledger_and_quit(self):
+        import ctypes
+        from ctypes import wintypes
+        import win_tray as tray
+
+        opened, report, quit_app = (threading.Event() for _ in range(3))
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user.EnumThreadWindows.argtypes = (wintypes.DWORD, callback, wintypes.LPARAM)
+        user.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        windows = []
+
+        @callback
+        def find_window(handle, _):
+            name = ctypes.create_unicode_buffer(128)
+            user.GetClassNameW(handle, name, len(name))
+            if name.value == "AIUsageHubTrayWindow":
+                windows.append(handle)
+            return True
+
+        # Enumerate only this test thread. Never post to an installed app.
+        worker = tray.start_windows_tray(opened.set, report.set, quit_app.set)
+        deadline = time.monotonic() + 5
+        while worker.is_alive() and not windows and time.monotonic() < deadline:
+            user.EnumThreadWindows(worker.native_id, find_window, 0)
+            if not windows:
+                time.sleep(.02)
+        self.assertTrue(windows, "Tray window did not start")
+        hwnd = windows[0]
+        try:
+            self.assertTrue(user.PostMessageW(hwnd, tray.WM_TRAYICON, 1, tray.WM_LBUTTONUP))
+            self.assertTrue(opened.wait(3))
+            self.assertTrue(user.PostMessageW(hwnd, tray.WM_COMMAND, tray.CMD_REPORT, 0))
+            self.assertTrue(report.wait(3))
+        finally:
+            user.PostMessageW(hwnd, tray.WM_COMMAND, tray.CMD_QUIT, 0)
+            worker.join(3)
+        self.assertTrue(quit_app.wait(3))
+        self.assertFalse(worker.is_alive())

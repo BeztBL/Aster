@@ -1,0 +1,453 @@
+/* One shared night palette for the compact dashboard, preview and explorer. */
+:root {
+  color-scheme:dark;
+  --bg:#0b0f1d; --rail:#0c1120; --panel:#141a2b; --panel-2:#1c2438;
+  --field:#1b2336; --float:#171f31fa; --hover:#a9baff16; --control:#343d56;
+  --line:#c4d4ff18; --edge:#cedcff29;
+  --t:#f9fbff; --t2:#e8efff; --sub:#d1dbee; --dim:#c1cee5;
+  --accent:#a8c7ff; --good:#7cdccb; --spectral:#c6b8fd; --bar-mid:#a9a8f7;
+  --lav:#bca4ff; --orange:#ffbe9f; --blue:#81b9ff; --pink:#efaacb; --end:#b6d0fa;
+  --warn:#ffd2a9; --warn-soft:#ebab7f23; --danger:#ffa5b7;
+  --on-accent:#10172c; --peak:#d5eaff; --bar-low:#7284ee; --bar-high:#c8e2ff;
+  --h0:#cddfff10; --h1:#3c4a6c; --h2:#667fc1; --h3:#93acf3; --h4:#c0e1ff;
+  --text:var(--t); --text-2:var(--t2); --muted:var(--sub); --faint:var(--dim);
+  --line-2:var(--edge); --sheet:var(--float); --solid:var(--panel);
+  --c-cached:var(--lav); --c-uncached:var(--good); --c-write:var(--pink); --c-output:var(--orange);
+  --accent-soft:#8bacff21; --good-soft:#8cdbcf1c; --aura:#a1c0ff59; --bloom:#6782e31f;
+  --grad:linear-gradient(90deg,#769bff,#b3caff 65%,#c6b9ff);
+  --grain:url("assets/frost.png") 0 0 / 128px 128px repeat;
+  --sky:url("assets/alpine.jpg");
+  /* Clarity changes only material layers. Text and chart marks stay fully opaque. */
+  --transmission:var(--clarity,.92);
+  /* Desaturate the fixed tint as the desktop becomes more visible. */
+  --veil:calc(1 - .62 * var(--transmission));
+  --pane:rgba(11,19,38,calc(.92 - .89 * var(--transmission)));
+  --glass:linear-gradient(124deg,#f1f8ff16,transparent 27%,transparent 71%,#dceaff0d),var(--pane);
+  --rim:inset 0 1px 0 #f4faff29,inset 1px 0 0 #e3ecff0a,0 5px 16px #0106150e;
+  --etched:inset 0 0 0 1px #dbe9ff23,inset 0 1px 0 #f6faff2b;
+
+  --slot:#080c1978; --cap:#c0d2ff20; --lens:#c7d7ff0b;
+  --primary:linear-gradient(110deg,#add9ff30,#bdc4ff23);
+  --shadow:0 18px 36px #02051461,0 3px 7px #02061618;
+  --groove:inset 0 0 0 1px #c7d9ff12;
+  --polish:inset 0 0 0 1px #d3e2ff0d;
+  --face:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+  --display:var(--face);
+}
+
+/* The summary uses proportional headline figures and the tables use aligned digits. */
+body,button,input,select,.compact .btn,.compact .row,.compact .ctx-big {font-family:var(--face);font-optical-sizing:auto}
+body {background:var(--base,var(--bg));color:var(--t);font-variant-numeric:normal}
+button,input,select,.kpi small,.kpi .context,.models,.model,.part,.statline,.moneygrid,.gridfoot,.time,.heat text,
+#plot text,#tooltip,.compact .status,.compact .recent,.compact .hmeta,.compact .facts,.compact .cache-facts {
+  font-variant-numeric:lining-nums tabular-nums;
+}
+.brand {font-family:var(--display);font-weight:600;letter-spacing:-.025em}
+h1 {font-weight:590;letter-spacing:-.025em}
+h2,.compact .p-title,.compact .scope-picker,.compact .sheet-head {font-weight:590;letter-spacing:-.012em}
+:lang(zh) :is(h1,h2),.compact:lang(zh) :is(.p-title,.scope-picker,.sheet-head) {letter-spacing:.015em}
+.overline,.compact .glabel {font-weight:500;letter-spacing:.065em}
+.overline {font-size:11px}
+aside button.on,aside button.scope.on,.compact .recent-window b,.compact .jump .name,
+.compact .plan-item b,.compact .scope-legend b,.compact .cache-facts b,.model>:last-child,.part strong {font-weight:550}
+.kpi .big,.compact .amount,.center strong,.planintro strong {
+  font-family:var(--display);font-weight:530;letter-spacing:-.047em;
+  font-variant-numeric:lining-nums proportional-nums; font-kerning:normal;
+}
+.kpi .big .unit,.compact .amount .unit {font-size:.58em;font-weight:470;color:#c3d6ff;margin-left:.14em;letter-spacing:0}
+.kpi .big .cur,.compact .amount .cur {font-size:.72em;vertical-align:baseline;margin-right:.1em;color:var(--sub);font-weight:480}
+.kpi .big .dec,.compact .amount .dec {font-size:.86em;color:var(--t2);letter-spacing:-.04em}
+#plot text,.compact .heat text {font-family:var(--face);font-weight:425}
+#plot .peak,.compact .heat text.peak-tag {font-weight:555;fill:var(--peak)}
+#plot text {font-size:11px}
+@media(max-width:355px) {
+  .compact .top {gap:4px;padding-inline:10px}
+  .compact .scope-picker {gap:3px;white-space:nowrap}
+  .compact .pill {padding-inline:3.5px}
+  .compact .icon-btn {padding-inline:4px;min-width:27px}
+}
+@media(max-width:1010px) {
+  .entry {grid-template-columns:.96fr 1.8fr 1.36fr .94fr .9fr .75fr 18px}
+}
+@media(min-width:1011px) and (max-width:1160px) {
+  .entry {gap:10px;grid-template-columns:1fr 1.7fr 1.35fr 1fr .91fr .8fr 18px}
+}
+@media(min-width:1011px) and (max-width:1100px) {
+  .mix {gap:11px}
+  .part .pct {width:32px}
+  .part .row {gap:5px}
+  .ring {width:10.8vw}
+}
+@media(min-width:1101px) {
+  .model,.part {font-size:12.5px}
+  .gridfoot,.panelhd small {font-size:11.5px}
+}
+@media(min-width:406px) {
+  .compact .hmeta,.compact .cache-facts,.compact .facts,.compact .recent,.compact .jump {font-size:11.5px}
+  .compact .pill {font-size:11px}
+  .compact .heat text {font-size:10.5px}
+}
+
+/* BehindWindow and NSPopover supply the actual blurred desktop. Leave the
+   WKWebView transparent and avoid stacking near-opaque backplates. */
+html.native,html.preview {background:none;--base:rgba(4,10,25,calc(1 - .97 * var(--transmission)))}
+#layout,#loading,html.compact body {isolation:isolate}
+#layout {
+  background:radial-gradient(ellipse 54% 68% at 91% 57%,rgba(135,108,206,calc(.22 * var(--veil))),transparent),
+             radial-gradient(ellipse 65% 62% at 12% 99%,rgba(91,154,215,calc(.17 * var(--veil))),transparent),
+             linear-gradient(150deg,rgba(15,32,57,calc(.26 * var(--veil))),transparent 75%);
+}
+#layout::before,.compact body::after {
+  content:"";pointer-events:none;position:absolute;z-index:-1;inset:0;opacity:calc(.11 * var(--veil));background:var(--grain);
+}
+#loading {background:linear-gradient(90deg,#090f1fc4,#090f1f48),var(--sky) 72% 50% / cover}
+#loading b {filter:drop-shadow(0 4px 18px #74acff38)}
+.orbit-mark {display:block;width:100%;height:100%;object-fit:cover;border-radius:24%;box-shadow:0 0 0 .7px var(--edge)}
+.brand b,#loading b,.compact .app-mark {position:relative;box-shadow:none}
+#rail,.panel,.previewbox,.compact .activity-stack,.compact .group,
+.compact #codexAccountSection,.compact .usage-summary:has(> :not([hidden])),.compact .quick-sources .acct-chip {
+  -webkit-backdrop-filter:blur(19px) saturate(125%);backdrop-filter:blur(19px) saturate(125%);
+}
+.seg.range,.compact .ranges {
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+}
+button:focus-visible,select:focus-visible,input:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+button,select,input {-webkit-tap-highlight-color:transparent}
+#layout button,.compact button,.compact .scope-picker {transition:color .14s,box-shadow .16s,background-color .14s,filter .14s,transform .14s}
+#layout button:active:not(:disabled,.entry,.model,.leader),.compact button:active:not(:disabled,.jump) {transform:translateY(1px)}
+main {padding:0 0 24px;background:none}
+#page {padding:20px var(--pad) 0;max-width:calc(1530px + 2 * var(--pad))}
+#page,.compact body {position:relative;isolation:isolate}
+#page::before {
+  position:absolute;content:"";pointer-events:none;z-index:-1;inset:0 0 auto;
+  background-repeat:no-repeat;
+  height:clamp(324px,30.3vw,402px);
+  background-image:linear-gradient(90deg,#081126ea 0%,#081023b8 40%,#0b0e2100 72%),var(--sky);
+  background-size:100% 100%,cover;background-position:center,80% 62%;opacity:calc(1 - .34 * var(--transmission));
+  -webkit-mask-image:linear-gradient(#000 49%,#000a 66%,transparent 99%);
+  mask-image:linear-gradient(#000 49%,#000a 66%,transparent 99%);
+}
+#page:not([data-section="overview"])::before {
+  height:287px;background-position:center,63% 75%;
+  -webkit-mask-image:linear-gradient(#000c,transparent);
+  mask-image:linear-gradient(#000c,transparent);
+}
+#page[data-section="settings"]::before {
+  background-image:radial-gradient(ellipse at 82% 8%,#91adff66,transparent 65%);
+}
+#page[data-section="overview"] .title {margin-bottom:18px}
+#page .numbers {
+  grid-template-columns:clamp(193px,21vw,314px) minmax(202px,32%);
+  margin:0 0 19px;align-items:start;
+}
+.kpi h3,.compact #tokensLabel {font-weight:490;font-size:13px;color:#d4dff6;letter-spacing:.015em}
+.kpi .big {
+  font-size:clamp(37px,4.15vw,62px);line-height:1.16;
+  margin:3px 0 5px -1px;min-height:1.16em;
+}
+.kpi #actualUSD {font-size:clamp(31px,3.32vw,49px);line-height:1.29;padding-top:.16em}
+.kpi small,.kpi .context {display:flex;align-items:center;min-height:18px;gap:6px;color:var(--sub);font-size:12px}
+.kpi .context {margin-top:2px;color:var(--t2)}
+.kpi .good {display:flex;align-items:center;gap:6px}
+.kpi small svg {width:15px;height:15px;stroke-width:1.9}
+.kpi i {height:3px;width:3px;border-radius:50%;background:var(--dim);margin:0 2px}
+#rail {
+  background:linear-gradient(164deg,#daeaff0b,transparent 55%,#9fceff09),var(--pane);
+  box-shadow:inset -1px 0 #f3faff0c;
+}
+aside button.on,.platforms button.on {color:#c4d8ff;background:var(--accent-soft);box-shadow:var(--polish)}
+.platforms button.on {color:var(--t);border-color:var(--aura);box-shadow:none}
+.platforms .check {color:var(--accent)}
+aside button.scope.on {background:var(--lens);box-shadow:none}
+.scope.on::after {background:none;width:8px;height:4px;border:solid var(--accent);border-width:0 0 1.5px 1.5px;border-radius:0;transform:rotate(-45deg) translateY(-1px)}
+.filters {margin-bottom:12px}
+.filters .end {
+  display:flex;align-items:center;gap:6px;color:var(--t2);font-weight:450;
+  padding:6px 9px;border-radius:8px;background:#0a122a3d;
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+}
+.filters .end svg {width:14px;height:14px}
+.filters .pick select {background:#12203f58;border-color:var(--edge)}
+.title .icon {background:#0c14265e;border-color:var(--edge)}
+.panel,.compact .activity-stack,.compact .group {
+  background:var(--glass);border-color:#e8efff1c;box-shadow:var(--rim);
+}
+#page .hero {padding:14px 20px 12px}
+#page .hero,.panel,.previewbox {border-radius:18px}
+#page .filters .end,.navpage,.statline {text-shadow:0 1px 6px #091020c9}
+/* Give small type local contrast without darkening the entire glass surface. */
+#rail,.panel,.compact .hero,.compact .activity-stack,.compact .usage-summary,.compact #codexAccountSection {
+  text-shadow:0 1px 3px #040b2159;
+}
+#plot text,.compact .heat text {text-shadow:0 1px 3px #040b2170}
+.glass-setting .row {margin-top:9px}
+.glass-setting output {color:var(--t2);font-size:13px;font-weight:520;font-variant-numeric:tabular-nums}
+.glass-setting input {
+  flex:1;cursor:pointer;margin:0 2px;height:20px;border-radius:12px;
+  -webkit-appearance:none;appearance:none;--value:calc(100% * var(--transmission));
+}
+.glass-setting input::-webkit-slider-runnable-track {
+  height:5px;border-radius:5px;box-shadow:inset 0 1px 2px #090c221c;
+  background:linear-gradient(90deg,#82baff,#d2d8ff) 0 center / var(--value) 100% no-repeat,#c2d6ff2e;
+}
+.glass-setting input::-webkit-slider-thumb {
+  -webkit-appearance:none;width:16px;height:16px;margin-top:-5.5px;
+  border-radius:50%;background:#f8fbff;box-shadow:0 1px 5px #060a167a,inset 0 -1px 1px #b4c8ef7d;
+}
+.glass-setting small {white-space:nowrap}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  .glass-setting {display:none}
+}
+#plot {height:clamp(141px,21vh,328px)}
+#plot .grid,.compact .guide {stroke-dasharray:3 5}
+#plot .trace {filter:drop-shadow(0 0 3px #9fcfff45)}
+#plot .sweep {opacity:0;stroke-dasharray:4 100;animation:traverse 1.5s cubic-bezier(.12,.48,.42,.91) both}
+@keyframes traverse {
+  0% {stroke-dashoffset:4;opacity:0}
+  12%,74% {opacity:.74}
+  100% {stroke-dashoffset:-100;opacity:0}
+}
+#plot .tile {stroke:#e2eeff18;stroke-width:.8}
+#plot .tile-0 {stroke:#d8e9ff09}
+#plot .tile-4 {filter:drop-shadow(0 0 4px #97d8ee38)}
+#plot .tile.on {stroke:#fff;stroke-width:1.5;filter:drop-shadow(0 0 4px #8bcfffa3)}
+#tipLine {border:0;background:linear-gradient(transparent,#afdeff97 14%,#abeaff9f 86%,transparent)}
+#tipLine::after {
+  content:"";position:absolute;left:0;top:var(--y);width:6px;height:6px;
+  transform:translate(-50%,-50%);background:white;border-radius:50%;border:1px solid var(--accent);
+  box-shadow:0 0 6px #a0e4ffb3;
+}
+.ring svg {position:relative}
+.arc {transition:opacity .16s}
+.arc.dimmed {opacity:.18}
+.part {border-radius:5px;transition:background .14s,box-shadow .14s}
+.part.lit {background:var(--hover);box-shadow:0 0 0 5px var(--hover)}
+.part.lit strong,.part.lit .pct {color:var(--tone)}
+.part:focus-visible {outline-offset:4px;outline-color:var(--tone)}
+.ring .center small {font-size:clamp(9px,1vw,11px);line-height:1.2;text-align:center;margin-top:2px}
+.track {
+  overflow:visible;--beam:linear-gradient(90deg,color-mix(in srgb,var(--tone) 73%,#586193),var(--tone));
+}
+.track,.compact .scope-mix {background:var(--line)}
+.model .track {height:2.5px;background:#8eadfc15}
+.model {border-color:#bfd5ff10}
+.mix {margin-top:9px}
+.center strong {font-size:clamp(20px,2.27vw,33px)}
+.model:hover .track i,.leader:hover .track i {filter:brightness(1.15)}
+
+#tooltip,#toast,.compact .tip,.compact .sheet {
+  background:linear-gradient(145deg,#1c2439f5,#101627fa);
+  border-color:var(--edge);box-shadow:var(--shadow);
+  -webkit-backdrop-filter:blur(26px) saturate(104%);backdrop-filter:blur(26px) saturate(104%);
+}
+/* Leave the mountain and tinted desktop visible through Quick Settings,
+   but keep the underlying figures out of both the picture and the tab order. */
+.compact body:has(> .sheet.open) > :is(header,.ranges,.total-period,.notice,.hero,.activity-stack,#codexAccountSection,.usage-summary,footer) {
+  visibility:hidden;
+}
+.compact body:has(> .sheet.open) > .hero::before {visibility:visible}
+.compact .scrim.open {background:#060d1938}
+.compact .sheet {
+  bottom:16px;height:fit-content;max-height:calc(100vh - 28px);
+  background:linear-gradient(145deg,#202c4c72,#0c142a85),var(--pane);box-shadow:var(--rim),var(--shadow)
+}
+#tooltip,.compact .tip {border-top-color:var(--aura)}
+.seg.range,.compact .ranges {--slot:#0a102448;--cap:#bedaff34;--sub:#ced9f0;--groove:var(--etched);--polish:inset 0 1px #ffffff2e,0 1px 5px #090d1c22}
+.compact .pills,.compact .chart-kind,.chartbar .seg {--slot:#ffffff06;--groove:none}
+.seg,.compact .ranges,.compact .pills,.compact .chart-kind,.compact .seg-mini {
+  background:var(--slot);box-shadow:var(--groove);
+}
+.seg button.on,.seg.range button.on,.compact .rthumb,.compact .pill.active,
+.compact .chart-kind [aria-pressed=true],.compact .seg-mini button.active {
+  background:var(--cap);box-shadow:var(--polish);color:var(--t);
+}
+.compact .range.active,.compact .range[data-r="all"].active {color:var(--t);font-weight:570}
+.compact .chart-kind [aria-pressed=true],.seg button.on:has(>svg:only-child) {color:var(--accent)}
+.primary,.primary:hover:not(:disabled),.compact .btn.primary,.compact #openExplorer {
+  color:#f5f8ff;background:var(--primary);box-shadow:inset 0 1px 0 #e1efff57,inset 0 0 0 1px #c6ddff36,0 3px 10px #01051317;font-weight:570;
+}
+.icon,.small-btn,.field,select,input[type="date"],.moneygrid .num,.compact #personalize {
+  background:var(--lens);border-color:var(--edge);box-shadow:none;
+}
+.filters .pick.active select,.field.active,.entry.open {
+  background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--field);
+  border-color:var(--aura);
+}
+.entry.header {background:linear-gradient(145deg,#bdd9f619,#8faaff09);color:var(--t2)}
+.entry:not(.header):nth-child(even) {background-color:#a7cefc05}
+.entry:not(.header)>span:nth-child(4) {color:#d3e9ff}
+#page .ledger {background:var(--glass)}
+#page .entry.open {background-color:#9bcfff1b}
+.entry-info,.info,.planintro {background:linear-gradient(112deg,var(--accent-soft),transparent 58%),var(--glass)}
+.model:hover,.leader:hover,#page .entry:not(.header):hover {background-color:var(--hover)}
+.previewbox {
+  background:radial-gradient(ellipse at 94% 26%,#6867ab9e,transparent 58%),
+             radial-gradient(ellipse at 0 84%,#4385a89c,transparent 50%),#151e325b;
+  box-shadow:var(--rim);
+}
+#previewOuter {background:transparent;box-shadow:0 0 0 1px var(--edge),var(--shadow)}
+.platforms button:not(.on) {background:var(--lens);box-shadow:none}
+#page .switch,.compact .switch span {box-shadow:var(--groove)}
+#page .switch.on,.compact .switch input:checked + span {background:var(--accent);box-shadow:none}
+#page .switch::before,.compact .switch span::before {box-shadow:0 1px 2px #02092049}
+#page .switch.on::before,.compact .switch input:checked + span::before {background:var(--on-accent);box-shadow:none}
+
+/* Menu-bar popover. Keep the mountain to the right of the main figure.
+   Anchor the crop to the metric so total-date and status rows can still grow. */
+html.compact body {
+  background:radial-gradient(ellipse 90% 47% at 96% 55%,rgba(145,115,235,calc(.2 * var(--veil))),transparent),
+             radial-gradient(ellipse 83% 50% at 1% 90%,rgba(99,158,229,calc(.2 * var(--veil))),transparent),
+             linear-gradient(160deg,rgba(10,18,38,calc(.30 * var(--veil))),transparent),var(--base,var(--bg));
+  box-shadow:inset 0 0 0 1px #d1e8ff11;
+}
+.compact .hero {padding-top:14px;padding-bottom:1px;position:relative}
+.compact .hero-body {display:block;margin-inline:-7px}
+.compact .hero::before {
+  position:absolute;content:"";pointer-events:none;z-index:-1;top:-48px;left:0;right:0;
+  height:228px;background:linear-gradient(90deg,#09112b 0%,#081127ca 26%,transparent 66%),var(--sky) 84% 50% / cover no-repeat;
+  opacity:calc(1 - .32 * var(--transmission));
+  -webkit-mask-image:linear-gradient(transparent,black 30%,black 67%,transparent 100%);
+  mask-image:linear-gradient(transparent,black 30%,black 67%,transparent 100%);
+}
+.compact .hero-stat:first-child {padding:0 7px 17px;position:relative}
+.compact #heroTokens {font-size:clamp(41px,11.9vw,54px);line-height:1.12;margin:1px 0 3px -2px;width:65%}
+.compact #heroFacts {font-size:12px;color:var(--t2)}
+.compact .hero-stat+.hero-stat {
+  display:grid;grid-template-columns:minmax(0,1.36fr) repeat(var(--facts,2),minmax(0,1fr));
+  grid-template-rows:auto auto;align-items:baseline;
+  padding:10px 9px 11px;border-radius:15px;
+  background:var(--glass);box-shadow:var(--etched);
+  -webkit-backdrop-filter:blur(15px) saturate(125%);backdrop-filter:blur(15px) saturate(125%);
+}
+.compact .hero-stat:has(.cache-facts>span:only-child) {--facts:1}
+.compact #heroLabel {grid-row:1;grid-column:1}
+.compact #heroUSD {grid-row:2;grid-column:1;min-width:0;font-size:23px;margin:3px 7px 0 0;line-height:1.16;letter-spacing:-.03em}
+.compact #heroUSD .dec {color:inherit;font-size:1em}
+.compact #cacheFacts {display:contents}
+.compact #cacheFacts>span {
+  display:flex;flex-direction:column;grid-row:1 / 3;gap:3px;padding-left:clamp(12px,5vw,22px);
+  border-left:1px solid var(--line);
+}
+.compact #heroLabel,.compact #cacheFacts>span {color:var(--sub);font-size:11.5px;font-weight:470}
+.compact #cacheFacts b {font-size:23px;font-weight:510;letter-spacing:-.03em;line-height:1.16}
+.compact .ranges {margin-inline:calc(var(--pad) - 5px)}
+.compact .activity-stack {margin:12px calc(var(--pad) - 7px) 0;padding-inline:9px;box-shadow:var(--etched)}
+.compact .jump {margin-inline:-9px;width:calc(100% + 18px);padding-inline:9px}
+.compact .footer {padding-inline:calc(var(--pad) - 6px)}
+.compact .slot.on + .column {fill:url(#miniHover)}
+.compact .slot.on {fill:#b5ddff1c}
+.compact .chart-head {margin-top:12px}
+.compact .top,.compact .total-period {text-shadow:0 1px 4px var(--bg)}
+.compact .column,.compact .heat rect.cell {stroke:#e2eeff1a;stroke-width:.55px}
+.compact .slot.on+.column,.compact .heat rect.cell.on {filter:drop-shadow(0 0 3px var(--aura));stroke:var(--accent)}
+.compact .recent:not([hidden])+.jump::before {background:var(--line)}
+.compact .api-tag {box-shadow:inset 0 0 0 1px var(--accent-soft)}
+.compact .quick-sources .acct-chip {background:var(--lens);box-shadow:inset 0 0 0 1px var(--line)}
+.compact .quick-sources .acct-chip.active,.compact .acct-reset[aria-pressed=true] {
+  background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--aura);
+}
+.compact #personalize {box-shadow:var(--etched)}
+.compact .activity-stack {border-radius:15px}
+.compact .status,.compact #heroFacts,.compact #tokensLabel {text-shadow:0 1px 5px #08102090}
+.compact .status {color:var(--sub)}
+.compact .hero-stat:has(.cache-facts:empty) #heroUSD {margin-right:0}
+.compact .hero-stat+.hero-stat:has(.cache-facts:empty) {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.compact .hero-stat:has(.cache-facts:empty) #heroLabel {flex-shrink:0}
+.compact .total-period:not([hidden]) + .hero {padding-top:15px}
+.compact #codexAccountSection,.compact .usage-summary:has(> :not([hidden])) {
+  margin:8px calc(var(--pad) - 7px) 0;padding:9px;border-radius:15px;
+  background:var(--glass);box-shadow:var(--etched);
+}
+.compact .usage-summary:has(> :not([hidden])) {display:block}
+.compact .usage-summary .distribution,.compact .usage-summary .plans,
+.compact .usage-summary #middleCard,.compact .usage-summary #middleCard.quota-only {
+  padding:0;margin:0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.compact .usage-summary .plans {gap:6px 11px}
+.compact .usage-summary .plan-item {gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.compact .usage-summary :not([hidden]) ~ .plans {
+  border-top:1px solid var(--line);padding-top:7px;margin-top:5px;
+}
+.compact #middleCard .acct-quota {align-items:center;justify-content:space-between}
+.compact #middleCard .acct-quota b {color:var(--accent)}
+@media(hover:hover) {
+  #page .icon:hover,#page .small-btn:hover,.pick select:hover,.platforms button:hover,
+  .compact .quick-sources .acct-chip:hover,.compact #personalize:hover {
+    box-shadow:inset 0 0 0 1px var(--aura);color:var(--accent);
+  }
+  .compact #openExplorer:hover,.seg.range button.on:hover {filter:brightness(1.08)}
+  .compact .icon-btn:hover,.compact .range:not(.active):hover,.seg button:not(.on):hover {color:var(--accent);background-color:var(--hover)}
+}
+/* The browser window is opaque. Place the same material over a softly lit
+   backdrop and vary the tint, keeping figures and labels at full contrast. */
+html.desktop {
+  --face:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
+  --display:"Segoe UI Variable Display",var(--face);
+  --base:rgba(6,12,28,calc(.98 - .89 * var(--transmission)));
+  background:
+    radial-gradient(ellipse 48% 76% at 12% 110%,#376399,transparent),
+    radial-gradient(ellipse 55% 63% at 96% 83%,#524780,transparent),
+    radial-gradient(ellipse 64% 53% at 80% 0%,#315482,transparent),
+    linear-gradient(135deg,#0a1428,#152541 55%,#101429) fixed;
+  background-attachment:fixed;
+  scrollbar-color:#b1c6fd42 transparent;scrollbar-width:thin;
+}
+html.desktop.compact body {min-height:100vh;max-width:498px}
+.desktop :is(aside,main,.acct-chips,.sheet) {scrollbar-width:thin;scrollbar-color:#b1c6fd42 transparent}
+.desktop select option {color:var(--t);background:#152238}
+.desktop .brand {font-size:15px}
+.desktop .notice {overflow-wrap:anywhere}
+@media(max-width:855px) {
+  .desktop #rail {padding-inline:7px}
+  .desktop .brand {font-size:13px}
+  .desktop #layout {--side:144px;--pad:14px}
+  .desktop :is(.settings,.bottom,.plans) {grid-template-columns:minmax(0,1fr)}
+  .desktop .previewbox {position:relative;top:0}
+  .desktop .entry {gap:6px}
+}
+@media(max-width:735px) {
+  .desktop #layout {--side:0px;display:flex;flex-direction:column}
+  .desktop #rail {display:flex;flex-direction:row;flex-shrink:0;overflow-x:auto;align-items:center;padding:6px 10px;gap:4px;border-bottom:1px solid var(--line)}
+  .desktop #rail :is(.brand,.overline,.spacer,.time) {display:none}
+  .desktop #rail button {white-space:nowrap;margin:0;height:32px;padding:0 9px}
+  .desktop #rail button[data-section] {order:-1}
+  .desktop #main {flex:1}
+  .desktop #page {padding-top:14px}
+  .desktop #page :is(.title,.title>.row,.chartbar,.chartbar>.row,.dates,.panelhd,.planintro>.between,.gridfoot) {flex-wrap:wrap}
+  .desktop #page .title .seg button {padding-inline:7px;font-size:11.5px}
+  .desktop #page .title .seg {max-width:100%;overflow:auto}
+  .desktop #page :is(.ledger,.panel:has(.moneygrid)) {overflow-x:auto}
+  .desktop #page :is(.entry,.entry-info,.moneygrid) {min-width:570px}
+  .desktop #page .numbers {grid-template-columns:1fr 1fr;gap:8px}
+  .desktop #page .kpi .big {font-size:clamp(26px,7vw,37px)}
+  .desktop #page .kpi #actualUSD {font-size:clamp(23px,6vw,31px)}
+  .desktop #page .kpi :is(small,.context) {flex-wrap:wrap;font-size:11px;gap:4px}
+  .desktop #page .planintro strong {font-size:16px}
+  .desktop #page .planintro .summary {gap:6px}
+  .desktop #page .ring {width:clamp(94px,23vw,122px)}
+  .desktop #page .model,.desktop #page .model-head {grid-template-columns:minmax(0,1fr) 13% 17% 21%}
+}
+
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition:none!important;animation:none!important}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  :root {--transmission:0;--grain:none;--sky:none;--slot:#111926;--cap:#344459;--lens:#1e2939}
+  html.native,html.preview,html.desktop {--base:var(--bg)}
+  html.desktop {background:var(--bg)}
+  #loading {background:var(--bg)}
+  #page::before,.compact .hero::before {display:none}
+  .compact .scrim.open,.compact .hero-stat+.hero-stat,.compact #codexAccountSection,.compact .usage-summary:has(> :not([hidden])),
+  #rail,.panel,#page .hero,.previewbox,.filters .end,.compact .activity-stack,.compact .group,.compact .quick-sources .acct-chip,
+  .seg,.compact .ranges,.compact .chart-kind,.compact .pills,select,.icon,.field,.small-btn,#toast,.compact .sheet,#tooltip,.compact .tip {
+    -webkit-backdrop-filter:none;backdrop-filter:none;
+  }
+  .compact #codexAccountSection,.compact .usage-summary:has(> :not([hidden])),
+  .compact .hero-stat+.hero-stat,.panel,#page .hero,.compact .activity-stack,.compact .sheet,.compact .tip,#tooltip {background:var(--panel)}
+  #plot .trace,.ring svg {filter:none}
+}
+@media(prefers-contrast:more) {
+  :root {--sub:var(--t);--dim:var(--t2);--line:color-mix(in srgb,var(--t) 38%,transparent);--edge:var(--sub)}
+}

@@ -4,17 +4,21 @@
 
 跨平台 AI 编程用量看板，支持 **macOS、Windows 和 Linux**。在本机汇总六类来源的 Token 用量，按 OpenRouter 历史日价估算 API 等效费用。核心功能无需安装第三方 Python 包。
 
-[Download v1.6.1 / 下载三端安装包](https://github.com/BeztBL/ai-usage-hub/releases/tag/v1.6.1)
+[Download v1.7.0 / 下载三端安装包](https://github.com/BeztBL/ai-usage-hub/releases/tag/v1.7.0)
 
-![AI Usage Hub Dark & Light Preview](assets/preview.png)
+![AI Usage Hub · Full dashboard and compact window with sample data](assets/preview.png)
 
 ---
 
-## What's new in v1.6.1 / 版本更新
+## What's new in v1.7.0 / 版本更新
 
-**AI Usage Hub now checks the source of each Codex token event.** When a conversation spans several identifiable accounts or API profiles, the HTML report shows how much each contributed. The first refresh after upgrading reprocesses available Codex logs and may take longer. Historical source totals can change.
+**Open the full dashboard from the compact window.** Keep your current platform, account and time range while you explore model usage, session activity and attribution evidence. Select **Customize → Popover** to preview glass transparency (0–100%, default 92%), choose visible platforms and sections, and set a start date for Total. **Subscriptions** supports monthly overrides for each platform.
 
-**看板逐条判断 Codex 的 Token 用量来源。** 同一会话中识别出多个订阅账号或 API 配置时，可在 HTML 详单里查看各来源分摊的用量。升级后首次刷新会重新解析现有 Codex 日志，耗时可能较长，各来源的历史统计也可能变化。
+**从小窗打开完整看板**，沿用当前平台、账号和时间范围，按模型、会话或归属依据查看明细。进入「个性化 → 悬浮窗」可预览玻璃通透度（0–100%，默认 92%）、选择显示平台和模块，或设置总计起始日。进入「订阅月费」可按平台设置月费，并单独调整某个月的金额。
+
+macOS uses native background blur. Windows and Linux render glass over an in-app background. The preview above uses synthetic data.
+
+macOS 使用系统背景模糊，Windows 和 Linux 透出应用内背景。上图使用模拟数据。
 
 ### Reading the Codex dashboard / 如何看懂 Codex 用量归属
 
@@ -63,9 +67,9 @@ For `.jsonl.zst` details, the app tries Python 3.14+ `compression.zstd`, the opt
   - While running, the app normally checks OpenRouter prices every 15 minutes. It stores daily rates in `price_history.sqlite3` and uses the first available rates to estimate earlier usage.
 - **Local usage ledger / 本地用量账本**
   - The ledger retains previously recorded usage when source logs are deleted. Events missing from both the logs and the ledger cannot be reconstructed from switch times.
-- **Native Experience on Every OS / 三端原生体验**
+- **Desktop integration / 桌面集成**
   - **macOS**: Native Cocoa + WKWebView menu bar app (`arm64` + `x86_64` Universal, MacBook notch-aware fallback window).
-  - **Windows 10/11**: Zero-dependency Win32 System Tray icon (`ctypes` `Shell_NotifyIconW`) + compact chromeless Edge/Chrome `--app` window + windowless Startup autostart.
+  - **Windows 10/11**: Zero-dependency Win32 System Tray icon (`ctypes` `Shell_NotifyIconW`) + compact and full Edge/Chrome `--app` windows + windowless Startup autostart.
   - **Linux**: XDG desktop launcher + autostart + authenticated `127.0.0.1` loopback service.
 - **Privacy & Bilingual UI / 隐私脱敏与中英双语**
   - Account filters use opaque IDs. Privacy mode replaces account aliases and conversation titles with generic labels. Switch between **中文 / English** at any time.
@@ -93,7 +97,9 @@ Or extract `AIUsageHub-macOS-Universal.zip` from **Releases** and double-click `
 Requires [Python 3.9+](https://www.python.org/downloads/) (`winget install Python.Python.3.12`).
 
 **Option A — Double-click Installer:**
-Double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
+Extract the entire [Windows ZIP](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.7.0/AIUsageHub-Windows.zip) and double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
+
+安装 Python 3.9 或更高版本，完整解压 Windows 压缩包，双击 **`Install_AIUsageHub_Windows.bat`** 即可安装或升级。安装程序会保留本机用量账本。左键点击托盘图标打开小窗，选择「打开完整看板」或「个性化」。若未找到 Edge 或 Chrome，将使用默认浏览器。
 
 **Option B — PowerShell / Run Directly:**
 ```powershell
@@ -153,7 +159,9 @@ python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 - `engine.py` / `gemini_usage.py` — Incremental multi-agent transcript parser & daily price resolver
 - `codex_attribution.py` — Codex event attribution and local matching of switch times and quota resets
 - `discovery.py` / `compat.py` — Three-OS path discovery, Python 3.9+ `zstd`/`TOML` fallbacks & file locks
-- `dashboard.html` — Bilingual (`中文 / EN`) interactive heatmap, model breakdown & dark/light UI
+- `dashboard.html` / `explorer.html` — Bilingual compact dashboard, usage explorer and preferences
+- `cosmos.css` / `preferences.js` — Shared glass styling, subscription settings and live preview
+- `desktop_bridge.js` — Authenticated local dashboard requests and window synchronization on Windows and Linux
 - `scripts/{macos,windows,linux}/` — Platform installers & packaging helpers
 - `tests/` — Isolated cross-platform regression test suite
 

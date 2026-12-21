@@ -17,10 +17,11 @@ fi
 
 mkdir -p "$STAGE_DIR/assets"
 chmod 700 "$DATA_DIR" "$STAGE_DIR"
-for f in compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py linux_app.py dashboard.html pricing.default.json LICENSE; do
+for f in compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py linux_app.py \
+  dashboard.html explorer.html desktop_bridge.js preferences.js cosmos.css pricing.default.json LICENSE \
+  assets/app.png assets/orbit.jpg assets/alpine.jpg assets/frost.png; do
   cp "$REPO_DIR/$f" "$STAGE_DIR/$f"
 done
-cp "$REPO_DIR/assets/app.png" "$STAGE_DIR/assets/app.png"
 cp "$REPO_DIR/assets/app.png" "$STAGE_DIR/app.png"
 
 cat > "$STAGE_DIR/start" <<EOF
