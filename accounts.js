@@ -1,6 +1,6 @@
 // Aster's native account selector is separate from the historical usage filters.
-// The web view receives display metadata only. Native code owns all credentials,
-// confirms each switch and handles Codex's restart.
+// Only display metadata reaches this picker. Account operations are handled
+// by the native macOS controller or the authenticated desktop host.
 (() => {
   'use strict';
   if (window.ASTER_ACCOUNTS !== true || window.parent !== window) return;
@@ -21,7 +21,9 @@
     manage:'M3 7h4m6 0h8M3 17h8m6 0h4M13 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0M17 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
   };
   const icon = key => `<svg class="as-${key === 'api' ? 'provider' : 'symbol'}" aria-hidden="true" viewBox="0 0 24 24"><path d="${symbols[key]}"/></svg>`;
-  const post = (action,value = true) => window.webkit?.messageHandlers?.bridge?.postMessage({action,value});
+  const post = (action,value = true) => window.AUHDesktop
+    ? window.AUHDesktop.post(action,value)
+    : window.webkit?.messageHandlers?.bridge?.postMessage({action,value});
   const percent = n => Number.isFinite(n) ? Math.round(Math.max(0,Math.min(100,n))) : null;
   const type = a => a.kind === 'api' ? 'API' : t('订阅','Plan');
   function label(a) {
@@ -88,7 +90,9 @@
     const focusIndex = focus?.dataset?.choose;
     const oldTop = list.scrollTop;
     find('asTitle').textContent = t('切换 Codex 账号','Switch Codex account');
-    find('asHint').textContent = t('下方显示剩余额度。切换前会请你确认重启 Codex。','Quotas show remaining usage. You’ll confirm before Codex restarts.');
+    find('asHint').textContent = window.AUHDesktop
+      ? t('下方显示剩余额度。切换后请重新打开 Codex。','Quotas show remaining usage. Reopen Codex after switching.')
+      : t('下方显示剩余额度。切换前会请你确认重启 Codex。','Quotas show remaining usage. You’ll confirm before Codex restarts.');
     find('asManage').innerHTML = icon('manage') + t('管理账号','Manage accounts');
     find('asRefresh').title = t('刷新额度','Refresh quotas');
     find('asClose').title = t('关闭','Close');

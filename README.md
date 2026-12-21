@@ -1,40 +1,34 @@
-# ⚡ AI Usage Hub
+# Aster · AI Usage Hub
 
-**Track AI coding activity, token usage and estimated API costs on macOS, Windows and Linux. Usage stays on your machine. No Python packages are required for the core app.**
+**Track AI coding activity and switch Codex accounts on macOS, Windows and Linux.** The dashboard reads local usage records, estimates API costs from historical OpenRouter prices and keeps your ledger on this machine.
 
-跨平台 AI 编程用量看板，支持 **macOS、Windows 和 Linux**。在本机汇总六类来源的 Token 用量，按 OpenRouter 历史日价估算 API 等效费用。核心功能无需安装第三方 Python 包。
+在小窗和完整看板里查看六类编程工具的 Token 用量、缓存命中率和 API 等效费用。点击顶部的 Codex 账号栏即可切换订阅账号或自定义 API。用量账本保存在本机。
 
-[Download v1.7.0 / 下载三端安装包](https://github.com/BeztBL/ai-usage-hub/releases/tag/v1.7.0)
+[Download v1.9.0 / 下载与更新说明](https://github.com/BeztBL/ai-usage-hub/releases/tag/v1.9.0) · [Privacy / 隐私说明](SECURITY.md)
 
-![AI Usage Hub · Full dashboard and compact window with sample data](assets/preview.png)
+| Platform / 平台 | Download / 下载 | Installer / 安装入口 |
+| --- | --- | --- |
+| macOS 14+ | [Aster Universal](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 / 11 | [Aster Windows](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux | [Aster Linux](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ · Dashboard only / 仅看板 | [AI Usage Hub Universal](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
----
+![AI Usage Hub · Dashboard and compact window with sample data](assets/preview.png)
 
-## Aster 1.8.3 · macOS 14+ / 账号管理版
+## Codex accounts / 账号管理
 
-**Aster** adds Codex account switching to the dashboard. The v1.7.0 downloads above provide the standard usage dashboard on all three platforms. To build Aster for your Mac, use the latest source with Xcode Command Line Tools, Swift and Python 3.9+. Account management uses Codex Desktop and the Codex CLI.
+1. **Manage accounts → Add account** opens browser sign-in or custom API setup. Windows and Linux can also save an active Codex file login. Aster on macOS supports migration from Codex Account Switcher under its [MIT license](Sources/Accounts/LICENSE.txt).
+   - 在「管理账号 → 添加账号」中选择浏览器登录或自定义 API。Windows 和 Linux 也可以保存当前 Codex 文件登录。macOS 版支持迁移原 Codex Account Switcher 的配置。
+2. **Custom API** takes a Base URL and key for a Responses API compatible provider. Name and model are optional. Use HTTPS, or HTTP for loopback. A change of destination requires a new key.
+   - 「自定义 API」手动填写兼容 Responses API 的服务地址和密钥，名称与模型选填。地址使用 HTTPS，本机回环地址也可使用 HTTP。修改地址时需重新输入密钥。
+3. **Finish tasks before switching** and verify the account or URL shown in the confirmation. The Mac app coordinates a Codex Desktop restart. On Windows and Linux, close clients using that Codex home first. Confirm the switch and reopen them manually. Use **Restore original settings** in the manager to return to the configuration saved before switching.
+   - **切换前请先完成任务**并核对目标账号或地址。macOS 版会协调重启 Codex 桌面端。Windows 和 Linux 需要先退出使用该配置的客户端，确认切换后手动重开，也可以在管理页选择「恢复原配置」。
 
-**Aster** 在看板里集成了 Codex 账号切换。上方 v1.7.0 下载链接提供三端标准看板。要使用账号管理版，请在 Mac 上安装 Xcode 命令行工具、Swift 和 Python 3.9+，并准备好 Codex 桌面端和 CLI。
+Browser sign-in and quota refresh use the Codex CLI. On Windows and Linux, use Python 3.11+ to edit existing TOML files. Python 3.9–3.10 need `tomli` for this operation. The dashboard itself needs no pip dependencies. Credentials and recovery files stay in local storage. Review [how Aster handles credentials](SECURITY.md) before sharing screenshots, backups or logs.
 
-Quit AI Usage Hub first. Both apps share the same local data directory. Run these commands from the repository root.
+浏览器登录和刷新额度需安装 Codex CLI。Windows 和 Linux 建议使用 Python 3.11+，旧版 Python 3.9–3.10 修改已有 TOML 文件时需要 `tomli`。基础看板无需安装第三方 Python 包。账号凭据和恢复副本以文件形式保存在本机，分享截图或备份前请查看[隐私说明](SECURITY.md)。
 
-请先退出 AI Usage Hub，两款应用共用本地数据目录。在仓库根目录运行以下命令。
-
-```sh
-zsh build.sh --aster
-open dist/Aster.app
-```
-
-- **Manage accounts → Add account → Custom API → Set up**. Enter a Responses API compatible Base URL and API key. Use HTTPS, or HTTP for a loopback address. The name and model are optional. Changing the address requires entering the key again.
-  - 在「管理账号 → 添加账号 → 自定义 API → 配置」中填写兼容 Responses API 的服务地址和密钥。地址使用 HTTPS，本机回环地址也可用 HTTP。名称和模型选填，修改地址后需重新输入密钥。
-- **Switching accounts** restarts Codex Desktop. Finish active tasks and check the destination before confirming. Selecting a usage filter only changes the dashboard.
-  - **切换账号**会重启 Codex 桌面端。请先完成进行中的任务，确认目标账号或服务地址后再切换。点选用量筛选项只会改变看板显示。
-
-Aster can import existing Codex Account Switcher profiles. Read the [credential and network details](SECURITY.md#aster-on-macos) and [original MIT license](Sources/Accounts/LICENSE.txt).
-
-Aster 支持迁移已有的 Codex Account Switcher 配置。请参阅[凭据存储与联网说明](SECURITY.md#aster-on-macos)和[原项目 MIT 许可](Sources/Accounts/LICENSE.txt)。
-
-## What's new in v1.7.0 / 版本更新
+## Dashboard / 用量看板
 
 **Open the full dashboard from the compact window.** Keep your current platform, account and time range while you explore model usage, session activity and attribution evidence. Select **Customize → Popover** to preview glass transparency (0–100%, default 92%), choose visible platforms and sections, and set a start date for Total. **Subscriptions** supports monthly overrides for each platform.
 
@@ -46,8 +40,8 @@ macOS 使用系统背景模糊，Windows 和 Linux 透出应用内背景。上�
 
 ### Reading the Codex dashboard / 如何看懂 Codex 用量归属
 
-- **Switcher selection / 切换器选中** — The configuration selected in Aster or Codex Account Switcher. **Last logged / 最近计入** marks the source of the latest timestamped token event. Selecting a row filters the dashboard without changing your configuration.
-  - “切换器选中”显示当前配置，“最近计入”标记最近一条带时间的 Token 记录所对应的来源。两者可以不同。点击来源只筛选用量，不会切换账号。
+- **Active / 当前账号** — The configuration selected in Aster or Codex Account Switcher. **Last logged / 最近计入** marks the source of the latest timestamped token event. Selecting a row filters the dashboard without changing your configuration.
+  - “当前账号”显示所选配置，“最近计入”标记最近一条带时间的 Token 记录所对应的来源。两者可以不同。点击来源只筛选用量，不会切换账号。
 - **Subscriptions / 订阅账号** — An explicit account ID on the event takes priority. For timed events without an ID, the app looks for a unique match to a five-hour or weekly quota reset, then a known successful switch. With only session evidence, it marks the attribution as inferred. Conflicting quota matches or insufficient evidence leave the event unattributed.
   - 优先采用事件明示的账号 ID。若缺少 ID 且事件时间明确，先匹配 5 小时或每周额度的重置时刻，再参考已知的成功切换时刻。只有会话线索时标记为“会话推定”。额度匹配指向多个账号或证据不足时，保留为“未归属”。
 - **API profiles / API 配置** — A unique Aster provider ID identifies a custom profile even when the event has no timestamp. For shared providers, the profile stays unconfirmed unless a reliable switch interval identifies it. Only explicitly timed events in the default `~/.codex` directory use switch times for inference.
@@ -102,17 +96,20 @@ For `.jsonl.zst` details, the app tries Python 3.14+ `compression.zstd`, the opt
 
 ## 🚀 Quick Start / 三平台安装指南
 
-### 🍎 macOS (13.0+ · Apple Silicon & Intel Universal)
+### 🍎 macOS · Apple Silicon & Intel
 
-**Build and install from source / 源码编译安装**
-```bash
-git clone https://github.com/BeztBL/ai-usage-hub.git
-cd ai-usage-hub
-sh install.sh
+Quit AI Usage Hub or Aster before installing. Both editions share the same application ID and local data. Extract the selected archive and run the matching installer from the table above. The apps use an ad hoc signature and are not notarized by Apple.
+
+安装前请退出旧版，两种版本共用应用标识和本地目录。解压后运行上表对应的安装脚本。应用为本地签名，未经 Apple 公证。
+
+To build from source with Xcode Command Line Tools and Python 3.9+, run these commands from the repo root on macOS 14+.
+
+```sh
+zsh build.sh --aster
+open dist/Aster.app
 ```
-*(Requires Xcode Command Line Tools `xcode-select --install` and system Python 3.9+.)*
 
-Or extract `AIUsageHub-macOS-Universal.zip` from **Releases** and double-click `Install_AIUsageHub.command` next to the app. The Universal build uses an ad hoc signature. macOS may request confirmation.
+Use `zsh build.sh --aster --universal` for both CPU architectures. The standard `zsh build.sh` and `sh install.sh` on Mac build the macOS 13+ dashboard without account management.
 
 ---
 
@@ -121,7 +118,7 @@ Or extract `AIUsageHub-macOS-Universal.zip` from **Releases** and double-click `
 Requires [Python 3.9+](https://www.python.org/downloads/) (`winget install Python.Python.3.12`).
 
 **Option A — Double-click Installer:**
-Extract the entire [Windows ZIP](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.7.0/AIUsageHub-Windows.zip) and double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
+Extract the entire [Windows ZIP](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Windows.zip) and double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
 
 安装 Python 3.9 或更高版本，完整解压 Windows 压缩包，双击 **`Install_AIUsageHub_Windows.bat`** 即可安装或升级。安装程序会保留本机用量账本。左键点击托盘图标打开小窗，选择「打开完整看板」或「个性化」。若未找到 Edge 或 Chrome，将使用默认浏览器。
 
@@ -142,7 +139,7 @@ sh install.sh
 # Or run directly:
 python3 linux_app.py
 ```
-Installs to `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub/program` and registers an application desktop launcher.
+Use `sh install.sh --no-launch` for a headless install. Installs to `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub/program` and registers an application desktop launcher.
 
 ---
 
@@ -170,6 +167,8 @@ python3 engine.py --html          # Export full HTML ledger report
 python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 ```
 
+- `CODEX_CLI_PATH` can specify the absolute path to a trusted Codex executable. On Windows, use the native `codex.exe`.
+- `CODEX_HOME` selects the active Codex directory (default `~/.codex`).
 - `AI_USAGE_HUB_DATA_DIR` sets the storage directory for the ledger, attribution cache, configuration and prices.
 - `AI_USAGE_HUB_OFFLINE=1` disables price downloads and uses saved prices or fallback rates.
 - `AI_USAGE_HUB_PRIVACY=1` hides account aliases, suffixes and session titles in the dashboard and new HTML reports.
@@ -185,6 +184,8 @@ python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 - `discovery.py` / `compat.py` — Three-OS path discovery, Python 3.9+ `zstd`/`TOML` fallbacks & file locks
 - `dashboard.html` / `explorer.html` — Bilingual compact dashboard, usage explorer and preferences
 - `cosmos.css` / `preferences.js` — Shared glass styling, subscription settings and live preview
+- `Sources/Accounts/` — Native account management and switching on macOS
+- `desktop_accounts.py` / `desktop_codex.py` — Local Windows and Linux profile store, switch confirmation and scoped CLI sessions
 - `desktop_bridge.js` — Authenticated local dashboard requests and window synchronization on Windows and Linux
 - `scripts/{macos,windows,linux}/` — Platform installers & packaging helpers
 - `tests/` — Isolated cross-platform regression test suite

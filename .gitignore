@@ -42,6 +42,7 @@ dashboard.log*
 api-key
 auth.json
 accounts.json
+desktop-activation.json
 miaoapi-activation.json
 usage-cache.json
 subscription-cache.json

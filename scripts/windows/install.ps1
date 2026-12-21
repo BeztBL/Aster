@@ -31,6 +31,7 @@ if (-not (Test-Path $PywExe)) { $PywExe = $PyExe }
 $Files = @(
     "compat.py", "discovery.py", "gemini_usage.py", "codex_attribution.py", "engine.py",
     "win_tray.py", "desktop_app.py", "windows_app.py", "pricing.default.json", "LICENSE",
+    "desktop_accounts.py", "desktop_codex.py", "accounts.js", "desktop_accounts.js", "desktop_accounts.css",
     "dashboard.html", "explorer.html", "desktop_bridge.js", "preferences.js", "cosmos.css",
     "assets\app.ico", "assets\app.png", "assets\orbit.jpg", "assets\alpine.jpg", "assets\frost.png"
 )
@@ -52,8 +53,8 @@ foreach ($f in $Files) {
 if (-not $NoShortcuts) {
     $Wsh = New-Object -ComObject WScript.Shell
     $Targets = @(
-        (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\AI Usage Hub.lnk"),
-        (Join-Path ([Environment]::GetFolderPath("Desktop")) "AI Usage Hub.lnk")
+        (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Aster - AI Usage Hub.lnk"),
+        (Join-Path ([Environment]::GetFolderPath("Desktop")) "Aster - AI Usage Hub.lnk")
     )
     foreach ($lnkPath in $Targets) {
         $sc = $Wsh.CreateShortcut($lnkPath)
@@ -61,12 +62,17 @@ if (-not $NoShortcuts) {
         $sc.Arguments = "-B `"$(Join-Path $ProgDir 'windows_app.py')`""
         $sc.WorkingDirectory = $ProgDir
         $sc.IconLocation = (Join-Path $ProgDir "assets\app.ico") + ",0"
-        $sc.Description = "AI Usage Hub - Local Token & API Cost Dashboard"
+        $sc.Description = "Aster - AI usage and Codex accounts"
         $sc.Save()
+        $old = Join-Path (Split-Path -Parent $lnkPath) "AI Usage Hub.lnk"
+        if ((Test-Path -LiteralPath $old) -and ($Wsh.CreateShortcut($old).Arguments -like '*windows_app.py*') -and
+            ($Wsh.CreateShortcut($old).WorkingDirectory -eq $ProgDir)) {
+            Remove-Item -LiteralPath $old -Force
+        }
     }
 }
 
-Write-Host "Installed AI Usage Hub to $ProgDir" -ForegroundColor Green
+Write-Host "Installed Aster to $ProgDir" -ForegroundColor Green
 if (-not $NoLaunch) {
     & $PyExe -B (Join-Path $ProgDir "windows_app.py")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

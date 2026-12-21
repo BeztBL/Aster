@@ -17,7 +17,7 @@ def usage(include_explorer=False, total_from="", **kwargs):
     current = dict(totalTokens=100, actualUSD=1, steps=1)
     total = current if total_from else dict(totalTokens=150, actualUSD=2, steps=2)
     scope = dict(ranges={"today": current, "7d": current, "month": total, "all": total})
-    result = dict(asOf=now, totalFrom=total_from, updatedAt="10:00:00",
+    result = dict(asOf=now, privacyMode=False, totalFrom=total_from, updatedAt="10:00:00",
                   scopes=dict(all=scope, gemini=scope), codexAccounts=[])
     if include_explorer:
         result["explorer"] = dict(version=1, utcOffsetSeconds=0, apps=["gemini"], accounts=[],
@@ -27,7 +27,7 @@ def usage(include_explorer=False, total_from="", **kwargs):
     return result
 
 with tempfile.TemporaryDirectory() as root:
-    os.environ.update(AI_USAGE_HUB_DATA_DIR=root, AI_USAGE_HUB_OFFLINE="1")
+    os.environ.update(AI_USAGE_HUB_DATA_DIR=root, CODEX_HOME=os.path.join(root, "fake-home"), AI_USAGE_HUB_OFFLINE="1")
     import desktop_app as app
     app.engine.compute_payload = usage
     app.is_autostart_enabled = lambda: False
@@ -51,7 +51,10 @@ async function check(browser) {
     context.setDefaultTimeout(5000);
     const errors = [];
     context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
-    context.on('response', r => { if (!r.ok()) errors.push([r.status(), new URL(r.url()).pathname]); });
+    context.on('response', r => {
+      if (!r.ok()) errors.push([r.status(), new URL(r.url()).pathname,
+        r.url().endsWith('/api/accounts') ? r.request().postDataJSON()?.action : null]);
+    });
     await context.route('**/*', route => {
       const target = new URL(route.request().url());
       if (target.origin === origin) return route.continue();
@@ -63,6 +66,36 @@ async function check(browser) {
     await compact.goto(url);
     await compact.locator('html.compact body.ready').waitFor();
     assert(!new URL(compact.url()).hash);
+    const action = (page, name) => page.locator('#asterManager [data-am-action="' + name + '"]').click();
+    const manage = async page => {
+      await page.click('#asterIdentity');
+      await page.click('#asManage');
+    };
+    await manage(compact);
+    await action(compact, 'add');
+    await action(compact, 'api');
+    const form = compact.locator('#asterManager');
+    const key = form.locator('[name=key]');
+    const dummy = 'synthetic-' + Math.random().toString(36).slice(2);
+    assert.equal(await key.getAttribute('type'), 'password');
+    await form.locator('[name=baseURL]').fill('https://service.invalid/v1');
+    await key.fill(dummy);
+    await form.locator('[name=name]').fill('Lab');
+    await action(compact, 'save');
+    await action(compact, 'edit');
+    assert.equal(await key.inputValue(), '');
+    await action(compact, 'cancel');
+    await action(compact, 'switch');
+    await form.getByText('https://service.invalid/v1').waitFor();
+    assert(!((await form.textContent()).includes(dummy)));
+    await action(compact, 'cancel');
+    await compact.click('#asterIdentity');
+    await compact.click('#asList [data-choose]');
+    await action(compact, 'confirm-switch');
+    await action(compact, 'done');
+    await compact.locator('#asterIdentity .as-name').getByText('Lab').waitFor();
+    assert(!await compact.evaluate(s => [sessionStorage,localStorage].some(store =>
+      JSON.stringify(store).includes(s)), dummy));
     await compact.click('[data-r=all]');
     assert.equal(await compact.getAttribute('#heroTokens', 'title'), '150');
 
@@ -87,6 +120,7 @@ async function check(browser) {
     await open('#personalize');
     const preview = full.frameLocator('#preview');
     await preview.locator('body.ready').waitFor();
+    assert.equal(await preview.locator('#asterIdentity').count(), 0);
     assert.equal(await full.inputValue('#glass'), '92');
     const dark = await save(() => full.press('#glass', 'Home'));
     assert.equal(dark.preferences.glass, 0);
@@ -115,6 +149,17 @@ async function check(browser) {
     assert.equal(await full.textContent('h1'), 'Overview');
     assert.equal(await full.getAttribute('[data-range="7d"]', 'aria-pressed'), 'true');
     assert.equal(await full.getAttribute('#totalTokens', 'data-value'), '100');
+    await full.locator('#asterIdentity .as-name').getByText('Lab').waitFor();
+    await manage(full);
+    await action(full, 'restore');
+    await action(full, 'confirm-switch');
+    await action(full, 'done');
+    await manage(full);
+    await action(full, 'remove');
+    await action(full, 'confirm-remove');
+    await full.locator('#asterManager [data-am-action=add]').waitFor();
+    await action(full, 'close');
+    await compact.locator('#asterIdentity .as-name').getByText('Choose account').waitFor();
     assert.deepEqual(errors, []);
     await context.close();
   } finally {

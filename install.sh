@@ -5,7 +5,7 @@ OS_NAME="$(uname -s)"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 if [ "$OS_NAME" = "Linux" ]; then
-  exec sh "$SCRIPT_DIR/scripts/linux/install.sh"
+  exec sh "$SCRIPT_DIR/scripts/linux/install.sh" "$@"
 fi
 
 if [ "$OS_NAME" != "Darwin" ]; then

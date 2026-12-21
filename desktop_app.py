@@ -20,6 +20,8 @@ import webbrowser
 
 from compat import atomic_write_text as atomic_text, file_lock as lock
 import engine
+from desktop_accounts import AccountError
+from desktop_codex import AccountService
 from win_tray import start_windows_tray
 
 IS_WINDOWS = os.name == "nt"
@@ -48,6 +50,9 @@ STATIC = {
     "/": ("dashboard.html", "text/html; charset=utf-8"),
     "/dashboard.html": ("dashboard.html", "text/html; charset=utf-8"),
     "/explorer.html": ("explorer.html", "text/html; charset=utf-8"),
+    "/accounts.js": ("accounts.js", "text/javascript; charset=utf-8"),
+    "/desktop_accounts.js": ("desktop_accounts.js", "text/javascript; charset=utf-8"),
+    "/desktop_accounts.css": ("desktop_accounts.css", "text/css; charset=utf-8"),
     "/preferences.js": ("preferences.js", "text/javascript; charset=utf-8"),
     "/desktop_bridge.js": ("desktop_bridge.js", "text/javascript; charset=utf-8"),
     "/cosmos.css": ("cosmos.css", "text/css; charset=utf-8"),
@@ -152,8 +157,8 @@ def shortcut(path, background=False):
     command = desktop_quote(PROGRAM / "start") + (" --background" if background else "")
     icon = str(PROGRAM / "app.png").replace("\\", "\\\\")
     atomic_text(path, "\n".join([
-        "[Desktop Entry]", "Type=Application", "Name=AI Coding Usage Hub",
-        "Comment=Local AI coding usage dashboard", f"Exec={command}", f"Icon={icon}",
+        "[Desktop Entry]", "Type=Application", "Name=Aster - AI Usage Hub",
+        "Comment=Local AI usage dashboard and Codex account manager", f"Exec={command}", f"Icon={icon}",
         "Terminal=false", "Categories=Development;Utility;", "",
     ]), 0o644)
 
@@ -201,6 +206,13 @@ class Dashboard(ThreadingHTTPServer):
         self.expected_host = "127.0.0.1:" + str(self.server_port)
         self.engine_lock = threading.Lock()
         self.stopping = threading.Event()
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+        self.accounts = AccountService(DATA, home)
+
+    def server_close(self):
+        if hasattr(self, "accounts"):
+            self.accounts.close()
+        super().server_close()
 
     def quit(self):
         if not self.stopping.is_set():
@@ -251,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         expected = ("Bearer " + self.server.token).encode()
         if same_site and secrets.compare_digest(supplied, expected):
             return True
-        self.reply(403, b"Open AI Usage Hub from its application shortcut to unlock this tab.")
+        self.reply(403, b"Open Aster from its application shortcut to unlock this tab.")
         return False
 
     def do_GET(self):
@@ -294,6 +306,13 @@ class Handler(BaseHTTPRequestHandler):
         if route.path in ("/api/usage", "/api/explorer"):
             return self.use_engine(lambda: self.usage(force=route.query == "sync=1",
                                                       explorer=route.path == "/api/explorer"))
+        if route.path == "/api/accounts":
+            # This endpoint can handle a new API key. Only the authenticated
+            # dashboard itself can submit a JSON request, never a form or URL.
+            if (route.query or self.headers.get("Origin") != "http://" + self.server.expected_host
+                    or self.headers.get_content_type() != "application/json"):
+                return self.reply(403, b"invalid_request")
+            return self.account_request()
         if route.path == "/api/preferences":
             return self.use_engine(self.save_preferences)
         if route.path == "/api/open-explorer":
@@ -303,6 +322,27 @@ class Handler(BaseHTTPRequestHandler):
         if route.path == "/api/autostart":
             return self.use_engine(self.autostart)
         self.reply(404, b"Unknown route.")
+
+    def account_request(self):
+        try:
+            request = self.json_body(32 * 1024)
+        except (ValueError, TypeError, OSError):
+            return self.reply(400, b"invalid_request")
+        try:
+            self.json(self.server.accounts.handle(request))
+        except AccountError as error:
+            code = str(error)
+            # Never include an exception message, file path, or CLI output.
+            if code not in {"invalid_url", "invalid_key", "invalid_model", "invalid_name",
+                            "key_required", "no_login", "unsupported", "active", "missing",
+                            "conflict", "confirmation", "storage", "invalid_request", "python_required",
+                            "cli_missing", "login_failed", "quota_unavailable", "busy"}:
+                code = "storage"
+            return self.reply(400, code.encode("ascii"))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            return self.reply(500, b"storage")
 
     def usage(self, force, explorer):
         settings = read_preferences()

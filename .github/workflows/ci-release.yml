@@ -35,48 +35,56 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - name: Compile Universal AIUsageHub.app
+      - name: Build both Universal apps and test account recovery
         run: |
           zsh build.sh
-          mkdir -p release-mac
+          zsh build.sh --aster --universal
+          zsh tests/macos/run-account-smoke.sh
+          mkdir release-mac release-aster
           cp -R dist/AIUsageHub.app release-mac/
-          cp scripts/macos/Install_AIUsageHub.command README.md LICENSE release-mac/
-          chmod +x release-mac/Install_AIUsageHub.command
-          cd release-mac && ditto -c -k --keepParent . ../AIUsageHub-macOS-Universal.zip
+          cp -R dist/Aster.app release-aster/
+          cp scripts/macos/Install_AIUsageHub.command README.md LICENSE SECURITY.md release-mac/
+          cp scripts/macos/Install_Aster.command README.md LICENSE SECURITY.md release-aster/
+          chmod +x release-*/*.command
+          (cd release-mac && ditto -c -k --keepParent . ../AIUsageHub-macOS-Universal.zip)
+          (cd release-aster && ditto -c -k --keepParent . ../Aster-macOS-Universal.zip)
       - uses: actions/upload-artifact@v4
         with:
-          name: AIUsageHub-macOS-Universal
-          path: AIUsageHub-macOS-Universal.zip
+          name: Aster-macOS
+          if-no-files-found: error
+          path: |
+            AIUsageHub-macOS-Universal.zip
+            Aster-macOS-Universal.zip
 
   package-windows-linux:
-    name: Build Windows & Linux Packages
+    name: Package Windows and verify installed Linux dashboard
     runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - name: Package Windows (.zip) and Linux (.tar.gz)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build Windows and Linux archives
+        run: bash scripts/package-desktop.sh
+      - name: Install the Linux archive and test account switching in Chrome
+        env:
+          AI_USAGE_HUB_OFFLINE: "1"
         run: |
-          common=(compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py
-                  dashboard.html explorer.html desktop_bridge.js preferences.js cosmos.css pricing.default.json README.md LICENSE)
-          assets=(assets/app.png assets/orbit.jpg assets/alpine.jpg assets/frost.png)
-          mkdir -p stage-win/AIUsageHub-Windows/assets stage-win/AIUsageHub-Windows/scripts/windows
-          cp "${common[@]}" windows_app.py Install_AIUsageHub_Windows.bat stage-win/AIUsageHub-Windows/
-          cp "${assets[@]}" assets/app.ico stage-win/AIUsageHub-Windows/assets/
-          cp scripts/windows/*.ps1 stage-win/AIUsageHub-Windows/scripts/windows/
-          (cd stage-win && zip -r ../AIUsageHub-Windows.zip AIUsageHub-Windows)
-
-          mkdir -p stage-lin/AIUsageHub-Linux/assets stage-lin/AIUsageHub-Linux/scripts/linux
-          cp "${common[@]}" linux_app.py install.sh stage-lin/AIUsageHub-Linux/
-          cp "${assets[@]}" stage-lin/AIUsageHub-Linux/assets/
-          cp scripts/linux/install.sh stage-lin/AIUsageHub-Linux/scripts/linux/
-          chmod +x stage-lin/AIUsageHub-Linux/install.sh stage-lin/AIUsageHub-Linux/scripts/linux/install.sh
-          tar -czf AIUsageHub-Linux.tar.gz -C stage-lin AIUsageHub-Linux
+          export AI_USAGE_HUB_DATA_DIR="$RUNNER_TEMP/AI Usage Hub"
+          export XDG_DATA_HOME="$RUNNER_TEMP/xdg"
+          tar -xzf Aster-Linux.tar.gz -C "$RUNNER_TEMP"
+          sh "$RUNNER_TEMP/Aster-Linux/install.sh" --no-launch
+          test -x "$AI_USAGE_HUB_DATA_DIR/program/start"
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          CHROME_PATH="$(command -v google-chrome)" AUH_TEST_PROGRAM="$AI_USAGE_HUB_DATA_DIR/program" node tests/desktop_smoke.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: AIUsageHub-Windows-Linux
+          name: Aster-Windows-Linux
+          if-no-files-found: error
           path: |
-            AIUsageHub-Windows.zip
-            AIUsageHub-Linux.tar.gz
+            Aster-Windows.zip
+            Aster-Linux.tar.gz
 
   verify-windows:
     name: Verify packaged Windows installer
@@ -87,7 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: AIUsageHub-Windows-Linux
+          name: Aster-Windows-Linux
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -98,8 +106,8 @@ jobs:
           AI_USAGE_HUB_OFFLINE: "1"
         run: |
           $env:AI_USAGE_HUB_DATA_DIR = Join-Path $env:RUNNER_TEMP "AI Usage Hub"
-          Expand-Archive AIUsageHub-Windows.zip -DestinationPath .
-          .\AIUsageHub-Windows\scripts\windows\install.ps1 -NoLaunch -NoShortcuts
+          Expand-Archive Aster-Windows.zip -DestinationPath .
+          .\Aster-Windows\scripts\windows\install.ps1 -NoLaunch -NoShortcuts
           $program = Join-Path $env:AI_USAGE_HUB_DATA_DIR "program"
           $entry = Join-Path $program "windows_app.py"
           if (-not (Test-Path "$program\assets\app.ico")) { throw "Missing application icon" }
@@ -108,7 +116,7 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or $url -notmatch '^http://127\.0\.0\.1:\d+/#key=') { throw "Could not start the dashboard" }
               $base = $url.Split('#')[0]
               foreach ($path in @("", "explorer.html", "dashboard.html", "desktop_bridge.js", "preferences.js",
-                                  "cosmos.css", "assets/alpine.jpg", "assets/orbit.jpg", "assets/frost.png")) {
+                                  "cosmos.css", "desktop_accounts.css", "accounts.js", "desktop_accounts.js", "assets/alpine.jpg", "assets/orbit.jpg", "assets/frost.png")) {
                   $response = Invoke-WebRequest -UseBasicParsing -Uri ($base + $path) -TimeoutSec 10
                   if ($response.StatusCode -ne 200 -or -not $response.Content.Length) { throw "Missing resource $path" }
               }
@@ -137,13 +145,27 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          path: packages
           merge-multiple: true
+      - name: Verify packages and generate checksums
+        run: |
+          cd packages
+          for f in Aster-macOS-Universal.zip AIUsageHub-macOS-Universal.zip Aster-Windows.zip; do
+            unzip -tq "$f"
+          done
+          tar -tzf Aster-Linux.tar.gz >/dev/null
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: Aster · AI Usage Hub ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
+          fail_on_unmatched_files: true
           files: |
-            AIUsageHub-macOS-Universal.zip
-            AIUsageHub-Windows.zip
-            AIUsageHub-Linux.tar.gz
+            packages/Aster-macOS-Universal.zip
+            packages/AIUsageHub-macOS-Universal.zip
+            packages/Aster-Windows.zip
+            packages/Aster-Linux.tar.gz
+            packages/SHA256SUMS.txt

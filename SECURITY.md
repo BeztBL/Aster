@@ -12,11 +12,19 @@ AI Usage Hub processes usage records locally. You can disable price downloads wi
 
 ## Aster on macOS
 
-The optional Aster build integrates a native Codex account manager. Its permissions and network behavior differ from the usage engine.
+The macOS 14+ Aster app includes native Codex account management. The macOS 13+ standard build only includes the dashboard.
 
 - **Local credentials** — Aster can import existing Codex Account Switcher profiles and sync the active Codex login. It stores credentials, API keys and profile metadata under `~/Library/Application Support/AIUsageHub/Accounts/`. File permissions restrict access. The files are not encrypted by Keychain. Keep this directory, backups and your Codex home (`CODEX_HOME`, normally `~/.codex`) private.
 - **Account services** — Sign-in, quota and subscription refreshes can contact Codex and ChatGPT services with saved credentials. Optional automatic resets may send a request that consumes quota. `AI_USAGE_HUB_OFFLINE=1` controls price downloads only.
 - **Switching** — Confirming a switch can replace active credentials and change `config.toml` in the Codex home. When you use a custom profile, Codex can send the API key and request contents to the selected provider. Verify the destination in the native dialog before confirming. Dashboard privacy mode does not hide this dialog or remove files from disk.
+
+## Aster on Windows and Linux
+
+- **Local access** — Account changes use the authenticated dashboard host. The server accepts JSON at `POST /api/accounts` with the session token and an exact loopback origin. A newly entered key travels from the form to this local process. The server never returns stored API keys or login tokens. The profile editor and switch confirmation show the destination even in privacy mode. Keep private launch URLs and browser sessions private.
+- **Storage** — The `Accounts` subdirectory under `%LOCALAPPDATA%\AIUsageHub` or `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub` holds profiles, saved login files and a recovery copy (`desktop-activation.json`). `AI_USAGE_HUB_DATA_DIR` can override this location. These files are not encrypted. Use a personal, access-restricted directory. Windows files inherit directory access controls. On Linux, new profile directories and files are created with owner-only permissions.
+- **Sign-in and refresh** — Explicit browser login and quota refresh run the installed Codex CLI with a temporary `CODEX_HOME` and file credential storage. The CLI contacts its authentication and quota services. A refreshed credential may replace a matching local credential. Saving an existing login requires a readable `auth.json`. Aster does not extract keyring entries.
+- **Switch and restore** — Finish work and close Codex clients before confirming. The profile manager updates `config.toml` and, for file logins, `auth.json` in `CODEX_HOME` (normally `~/.codex`). The selected API key can be present in the active configuration. Codex can send requests and credentials to that destination. Review it carefully. Unrelated changes are preserved where possible. Conflicting edits stop the switch. Restore the original configuration before deleting Aster data or moving the active Codex directory.
+- **Offline mode** — `AI_USAGE_HUB_OFFLINE=1` disables price downloads only. It does not disable explicit login, quota refresh or Codex network traffic.
 
 ## Reporting a Vulnerability
 

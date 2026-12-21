@@ -10,7 +10,11 @@
   const DESKTOP = !PREVIEW && location.protocol === 'http:' && !window.webkit?.messageHandlers?.bridge;
   const COMPACT = PREVIEW || (window.AUH_COMPACT ?? DESKTOP);
   if (DESKTOP) document.write('<script src="desktop_bridge.js"><\/script>');
+</script>
+<script>
   if (window.ASTER_ACCOUNTS === true && !PREVIEW) document.write('<script src="accounts.js"><\/script>');
+  if (window.AUHDesktop && window.ASTER_ACCOUNTS)
+    document.write('<script src="desktop_accounts.js"><\/script>');
   if (COMPACT) {
     document.documentElement.classList.add('compact');
     if (PREVIEW) document.documentElement.classList.add('preview');
@@ -436,6 +440,10 @@
 </style>
 <script>
   if (COMPACT) document.write('<link rel="stylesheet" href="cosmos.css">');
+</script>
+<script>
+  if (window.AUHDesktop && window.ASTER_ACCOUNTS)
+    document.write('<link rel="stylesheet" href="desktop_accounts.css">');
 </script>
 </head>
 <body>

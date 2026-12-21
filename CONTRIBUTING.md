@@ -24,7 +24,7 @@ zsh build.sh
 
 ## Aster account changes
 
-Keep credentials in the native account layer. Use synthetic accounts for testing and keep keys out of WebKit payloads, logs, fixtures and exports. See [SECURITY.md](SECURITY.md#aster-on-macos) for the account manager's network behavior.
+Keep stored credentials in the platform account layer. The local Windows and Linux form may send a newly entered key to the authenticated host only. Use synthetic accounts for testing and keep keys out of WebKit payloads, logs, fixtures and exports. See [SECURITY.md](SECURITY.md) for the account manager's network behavior.
 
 On macOS 14+, build the optional app before running its UI checks. The custom API test uses the installed Codex CLI with a temporary home and networking disabled.
 
@@ -34,6 +34,8 @@ zsh tests/macos/run-account-smoke.sh
 zsh tests/macos/run-custom-api-smoke.sh
 zsh tests/macos/run-account-ui.sh
 ```
+
+Run `node tests/desktop_smoke.cjs` with Playwright and Chrome or Edge to exercise both dashboard views with a temporary Codex home. Use `bash scripts/package-desktop.sh` on a Unix host with zip and tar to create both Windows and Linux packages. The release workflow checks the installed packages and builds the two Universal Mac apps. Each release tag expects a matching `docs/releases/vX.Y.Z.md` file.
 
 ## Adding a New AI Tool Parser
 

@@ -18,6 +18,7 @@ fi
 mkdir -p "$STAGE_DIR/assets"
 chmod 700 "$DATA_DIR" "$STAGE_DIR"
 for f in compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py linux_app.py \
+  desktop_accounts.py desktop_codex.py accounts.js desktop_accounts.js desktop_accounts.css \
   dashboard.html explorer.html desktop_bridge.js preferences.js cosmos.css pricing.default.json LICENSE \
   assets/app.png assets/orbit.jpg assets/alpine.jpg assets/frost.png; do
   cp "$REPO_DIR/$f" "$STAGE_DIR/$f"
@@ -31,5 +32,7 @@ EOF
 chmod +x "$STAGE_DIR/start"
 
 "$PY_BIN" -B "$STAGE_DIR/linux_app.py" --install-stage "$STAGE_DIR"
-echo "Installed AI Usage Hub to $DATA_DIR/program"
-"$DATA_DIR/program/start" --url || true
+echo "Installed Aster to $DATA_DIR/program"
+if [ "${1:-}" != "--no-launch" ]; then
+  "$DATA_DIR/program/start"
+fi

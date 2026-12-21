@@ -9,6 +9,7 @@
     history.replaceState(null, '', location.pathname);
   }
   const token = sessionStorage.getItem('usageHubKey');
+  window.ASTER_ACCOUNTS = !!token && window.parent === window;
   const selection = Object.fromEntries(fragment);
   const explorer = location.pathname === '/explorer.html';
   const locale = () => navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
@@ -24,6 +25,28 @@
     if (!response.ok) throw new Error(await response.text());
     return response;
   }
+  let accountRead = 0;
+  async function accounts(input) {
+    if (!token || stopped || !window.ASTER_ACCOUNTS) throw new Error('invalid_request');
+    const serial = ++accountRead;
+    const response = await fetch('/api/accounts', {
+      method: 'POST', redirect: 'error', cache: 'no-store', credentials: 'omit',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    // Only use the public list for the picker. Review and form data stay
+    // in the dialog that requested them, never in storage or a broadcast.
+    if (!stopped && (serial === accountRead || input.action !== 'list')) {
+      window.updateAccounts?.({accounts: result.accounts, busy: result.busy});
+    }
+    if (['capture','save','rename','remove','switch','refresh'].includes(input.action) || result.login === 'complete') {
+      channel?.postMessage('refresh');
+      run(refresh);
+    }
+    return result;
+  }
   function display(payload) {
     current = payload;
     const { preferences, lang } = payload.desktopPreferences || {};
@@ -35,6 +58,10 @@
     const response = await request(path + (force ? '?sync=1' : ''), 'POST');
     display(await response.json());
     status('');
+    if (window.ASTER_ACCOUNTS) {
+      try { await accounts({action:'list'}); }
+      catch (e) { if (e.message !== 'busy') status(t('账号读取失败','Cannot load accounts'), true); }
+    }
   }
   function error(err) {
     status(err.message || String(err), true);
@@ -62,7 +89,7 @@
     clearInterval(timer);
     channel?.close();
     sessionStorage.removeItem('usageHubKey');
-    document.body.textContent = t('AI Usage Hub 已退出。', 'AI Usage Hub has exited.');
+    document.body.textContent = t('Aster 已退出。', 'Aster has exited.');
   }
 
   async function download(report, anchor = '') {
@@ -107,6 +134,9 @@
   }
   function post(action, value) {
     if (!token || stopped) return;
+    if (action === 'accountManage') return window.AsterDesktopAccounts.manage();
+    if (action === 'accountSwitch') return window.AsterDesktopAccounts.switchTo(value);
+    if (action === 'accountRefresh') return window.AsterDesktopAccounts.refresh();
     if (action === 'openReport') return download(true);
     if (action === 'openXaiEvents') return download(true, '#xai-events');
     if (action === 'openPricing') return download(false);
@@ -142,10 +172,10 @@
   function start(showStatus) {
     status = showStatus;
     if (!token) {
-      document.body.textContent = '请从应用快捷方式或托盘图标打开 AI Usage Hub。 / Open AI Usage Hub from its shortcut or tray icon.';
+      document.body.textContent = '请从应用快捷方式或托盘图标打开 Aster。 / Open Aster from its shortcut or tray icon.';
       return;
     }
-    if (explorer) window.applySelection(selection);
+    if (explorer && Object.keys(selection).length) window.applySelection(selection);
     if ('BroadcastChannel' in window) {
       // Broadcast only invalidation hints. Each window authenticates its own reads.
       channel = new BroadcastChannel('auh-desktop');
@@ -159,5 +189,5 @@
     document.addEventListener('visibilitychange', poll);
     run(refresh);
   }
-  window.AUHDesktop = { start, post };
+  window.AUHDesktop = { start, post, accounts, privacy: () => current?.privacyMode !== false };
 })();

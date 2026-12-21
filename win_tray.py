@@ -35,7 +35,7 @@ CMD_REPORT = 1002
 CMD_QUIT = 1003
 
 
-def start_windows_tray(on_open, on_report, on_quit, tooltip="AI Usage Hub"):
+def start_windows_tray(on_open, on_report, on_quit, tooltip="Aster - AI Usage Hub"):
     """Start a background Win32 system tray icon thread on Windows. No-op on non-Windows."""
     if os.name != "nt":
         return None
@@ -119,7 +119,7 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
 
     def show_menu(hwnd):
         menu = user32.CreatePopupMenu()
-        user32.AppendMenuW(menu, MF_STRING, CMD_OPEN, "AI Usage Hub · 打开面板 / Open")
+        user32.AppendMenuW(menu, MF_STRING, CMD_OPEN, "Aster · 打开面板 / Open")
         user32.AppendMenuW(menu, MF_STRING, CMD_REPORT, "全量账本 / Full Ledger")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出 / Quit")
