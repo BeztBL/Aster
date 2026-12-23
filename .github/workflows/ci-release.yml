@@ -160,7 +160,7 @@ jobs:
           sha256sum *.zip *.tar.gz > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          name: Aster · AI Usage Hub ${{ github.ref_name }}
+          name: Aster ${{ github.ref_name }}
           body_path: docs/releases/${{ github.ref_name }}.md
           fail_on_unmatched_files: true
           files: |

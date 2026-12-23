@@ -1,21 +1,109 @@
-# Aster · AI Usage Hub
+<p align="center">
+  <img src="assets/app.png" width="80" height="80" alt="">
+</p>
 
-**Track AI coding activity and switch Codex accounts on macOS, Windows and Linux.** The dashboard reads local usage records, estimates API costs from historical OpenRouter prices and keeps your ledger on this machine.
+<h1 align="center">Aster</h1>
 
-在小窗和完整看板里查看六类编程工具的 Token 用量、缓存命中率和 API 等效费用。点击顶部的 Codex 账号栏即可切换订阅账号或自定义 API。用量账本保存在本机。
+<p align="center">
+  <strong>AI 编程用量分析与 Codex 账号管理</strong><br>
+  Track token usage, compare API costs with subscriptions, and switch Codex accounts.
+</p>
 
-[Download v1.9.0 / 下载与更新说明](https://github.com/BeztBL/ai-usage-hub/releases/tag/v1.9.0) · [Privacy / 隐私说明](SECURITY.md)
+<p align="center">
+  <a href="https://github.com/BeztBL/Aster/releases/tag/v1.9.0"><strong>下载 Aster v1.9.0 · Download</strong></a>
+  &nbsp; · &nbsp; <a href="#install">安装指南 · Installation</a>
+  &nbsp; · &nbsp; <a href="SECURITY.md">隐私与安全 · Privacy</a>
+</p>
 
-| Platform / 平台 | Download / 下载 | Installer / 安装入口 |
+![Aster 用量看板，显示各模型的 Token 用量、等效 API 费用与缓存命中率 · Dashboard with sample data](assets/preview.png)
+
+Aster 在本机汇总 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 的用量记录，也支持导入 xAI 账单 CSV。按模型、账号或会话查看明细，用历史 API 单价估算同等用量的费用，再与订阅月费对比。
+
+Aster reads local coding logs and xAI billing exports on macOS, Windows and Linux. Explore usage by model, account or conversation. The ledger stays on your device. Cost estimates use historical OpenRouter prices. Check your provider’s invoice for actual charges.
+
+## 查看用量与切换账号 · Codex accounts
+
+**查看历史记录只会筛选看板。** 要切换 Codex 的实际账号，请打开账号菜单，核对目标账号或 API 地址后再确认。使用中的账号和最近一笔用量所属的账号可能不同。
+
+**Filtering usage leaves your active account unchanged.** Open the account menu to switch, then verify the destination before confirming. The last recorded request may belong to a different account.
+
+<p align="center">
+  <img src="assets/compact.png" width="39%" alt="Aster 小窗，显示近期用量和订阅额度 · Compact dashboard">
+  &nbsp;&nbsp;
+  <img src="assets/codex-accounts.png" width="39%" alt="Codex 账号切换菜单 · Codex account picker">
+</p>
+
+<p align="center"><sub>截图使用模拟数据和示例账号 · All screenshots use sample data and accounts.</sub></p>
+
+<a id="install"></a>
+
+## 下载与安装 · Installation
+
+| 系统 · Platform | 下载 · Download | 解压后运行 · Run after extracting |
 | --- | --- | --- |
-| macOS 14+ | [Aster Universal](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
-| Windows 10 / 11 | [Aster Windows](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
-| Linux | [Aster Linux](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
-| macOS 13+ · Dashboard only / 仅看板 | [AI Usage Hub Universal](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+| macOS 14+ · Intel & Apple Silicon | [Aster Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 / 11 | [Aster Windows](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux | [Aster Linux](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ · 仅看板 / Dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
-![AI Usage Hub · Dashboard and compact window with sample data](assets/preview.png)
+升级前请退出旧版。原 AI Usage Hub 的账本和数据目录继续沿用。需安装 Python 3.9+，Windows 和 Linux 推荐 3.11+。登录与刷新订阅额度需安装 Codex CLI。macOS 安装包使用本地签名，未经 Apple 公证。
 
-## Codex accounts / 账号管理
+Quit the previous version before upgrading. Aster reuses the AI Usage Hub ledger and data directory. Install Python 3.9+ (3.11+ recommended for Windows and Linux). Browser sign-in and quota refresh require the Codex CLI. The macOS builds are ad hoc signed and have not been notarized by Apple.
+
+[安装包校验值 · Checksums](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt) · [发布说明 · Release notes](https://github.com/BeztBL/Aster/releases/tag/v1.9.0)
+
+<details>
+<summary>按系统安装与从源码构建 · Platform instructions and source builds</summary>
+
+### macOS · Apple Silicon & Intel
+
+To build from source with Xcode Command Line Tools and Python 3.9+, run these commands from the repo root on macOS 14+.
+
+```sh
+zsh build.sh --aster
+open dist/Aster.app
+```
+
+Use `zsh build.sh --aster --universal` for both CPU architectures. The standard `zsh build.sh` and `sh install.sh` on Mac build the macOS 13+ dashboard without account management.
+
+---
+
+### Windows (10 / 11)
+
+Requires [Python 3.9+](https://www.python.org/downloads/) (`winget install Python.Python.3.12`).
+
+**Double-click installer**
+
+Extract the entire [Windows ZIP](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) and double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
+
+安装 Python 3.9 或更高版本，完整解压 Windows 压缩包，双击 **`Install_AIUsageHub_Windows.bat`** 即可安装或升级。安装程序会保留本机用量账本。左键点击托盘图标打开小窗，选择「打开完整看板」或「个性化」。若未找到 Edge 或 Chrome，将使用默认浏览器。
+
+**PowerShell or direct launch**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1
+# Or run directly without installing:
+python windows_app.py
+```
+
+---
+
+### Linux (x86_64 & ARM64)
+
+Requires `python3` (3.9+).
+
+```bash
+sh install.sh
+# Or run directly:
+python3 linux_app.py
+```
+Use `sh install.sh --no-launch` for a headless install. Installs to `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub/program` and registers an application desktop launcher.
+
+---
+
+</details>
+
+## 账号设置 · Account setup
 
 1. **Manage accounts → Add account** opens browser sign-in or custom API setup. Windows and Linux can also save an active Codex file login. Aster on macOS supports migration from Codex Account Switcher under its [MIT license](Sources/Accounts/LICENSE.txt).
    - 在「管理账号 → 添加账号」中选择浏览器登录或自定义 API。Windows 和 Linux 也可以保存当前 Codex 文件登录。macOS 版支持迁移原 Codex Account Switcher 的配置。
@@ -24,21 +112,21 @@
 3. **Finish tasks before switching** and verify the account or URL shown in the confirmation. The Mac app coordinates a Codex Desktop restart. On Windows and Linux, close clients using that Codex home first. Confirm the switch and reopen them manually. Use **Restore original settings** in the manager to return to the configuration saved before switching.
    - **切换前请先完成任务**并核对目标账号或地址。macOS 版会协调重启 Codex 桌面端。Windows 和 Linux 需要先退出使用该配置的客户端，确认切换后手动重开，也可以在管理页选择「恢复原配置」。
 
-Browser sign-in and quota refresh use the Codex CLI. On Windows and Linux, use Python 3.11+ to edit existing TOML files. Python 3.9–3.10 need `tomli` for this operation. The dashboard itself needs no pip dependencies. Credentials and recovery files stay in local storage. Review [how Aster handles credentials](SECURITY.md) before sharing screenshots, backups or logs.
+On Windows and Linux, Python 3.9–3.10 needs `tomli` to edit existing TOML files. The dashboard itself needs no pip dependencies. Credentials and recovery copies are stored locally. Review [how Aster handles credentials](SECURITY.md) before sharing screenshots, backups or logs.
 
-浏览器登录和刷新额度需安装 Codex CLI。Windows 和 Linux 建议使用 Python 3.11+，旧版 Python 3.9–3.10 修改已有 TOML 文件时需要 `tomli`。基础看板无需安装第三方 Python 包。账号凭据和恢复副本以文件形式保存在本机，分享截图或备份前请查看[隐私说明](SECURITY.md)。
+Windows 和 Linux 下，Python 3.9–3.10 修改已有 TOML 文件需安装 `tomli`。基础看板无需第三方 Python 包。凭据和恢复副本保存在本机，分享截图、备份或日志前请查看[隐私说明](SECURITY.md)。
 
-## Dashboard / 用量看板
+## 用量看板 · Dashboard
 
 **Open the full dashboard from the compact window.** Keep your current platform, account and time range while you explore model usage, session activity and attribution evidence. Select **Customize → Popover** to preview glass transparency (0–100%, default 92%), choose visible platforms and sections, and set a start date for Total. **Subscriptions** supports monthly overrides for each platform.
 
 **从小窗打开完整看板**，沿用当前平台、账号和时间范围，按模型、会话或归属依据查看明细。进入「个性化 → 悬浮窗」可预览玻璃通透度（0–100%，默认 92%）、选择显示平台和模块，或设置总计起始日。进入「订阅月费」可按平台设置月费，并单独调整某个月的金额。
 
-macOS uses native background blur. Windows and Linux render glass over an in-app background. The preview above uses synthetic data.
+macOS uses native background blur. Windows and Linux render glass over an in-app background.
 
-macOS 使用系统背景模糊，Windows 和 Linux 透出应用内背景。上图使用模拟数据。
+macOS 使用系统背景模糊，Windows 和 Linux 透出应用内背景。
 
-### Reading the Codex dashboard / 如何看懂 Codex 用量归属
+### 用量归属 · Codex attribution
 
 - **Active / 当前账号** — The configuration selected in Aster or Codex Account Switcher. **Last logged / 最近计入** marks the source of the latest timestamped token event. Selecting a row filters the dashboard without changing your configuration.
   - “当前账号”显示所选配置，“最近计入”标记最近一条带时间的 Token 记录所对应的来源。两者可以不同。点击来源只筛选用量，不会切换账号。
@@ -72,16 +160,17 @@ For `.jsonl.zst` details, the app tries Python 3.14+ `compression.zstd`, the opt
 
 压缩日志需有可用的解码器。应用依次查找 Python 3.14+ 标准库、可选的 `zstandard` 包、`zstd` 命令和支持 Zstandard 的 Node.js。无法解码时，优先保留已记录的用量，也可使用本机 Codex 数据库中可用的汇总值。
 
-## ✨ Highlights / 核心特性
+<details>
+<summary>数据来源、价格记录与桌面集成 · Sources, pricing and desktop integration</summary>
 
-- **6-in-1 Multi-Agent Aggregation / 六大渠道统一聚合**
+- **六个用量来源 · Supported sources**
   - **Google Antigravity** (`~/.gemini/antigravity`)
   - **Claude Code** (`~/.claude` / `%APPDATA%\Claude` / `$XDG_CONFIG_HOME/claude`)
   - **OpenAI Codex** (`~/.codex` / `%APPDATA%\Codex`, `.jsonl.zst` rollouts + multi-account & API attribution)
   - **Gemini CLI** (`~/.gemini/tmp/*/chats`)
-  - **DeepSeek Harness (`dsh`)** (`~/.dsh`)
+  - **DeepSeek Harness** (`dsh`) (`~/.dsh`)
   - **xAI Unified Billing CSV** (one-click CSV import with Grok & Imagine metering)
-- **Daily Locked OpenRouter Pricing / 按日锁价系统**
+- **每日价格记录 · Daily OpenRouter prices**
   - While running, the app normally checks OpenRouter prices every 15 minutes. It stores daily rates in `price_history.sqlite3` and uses the first available rates to estimate earlier usage.
 - **Local usage ledger / 本地用量账本**
   - The ledger retains previously recorded usage when source logs are deleted. Events missing from both the logs and the ledger cannot be reconstructed from switch times.
@@ -92,56 +181,7 @@ For `.jsonl.zst` details, the app tries Python 3.14+ `compression.zstd`, the opt
 - **Privacy & Bilingual UI / 隐私脱敏与中英双语**
   - Account filters use opaque IDs. Privacy mode replaces account aliases and conversation titles with generic labels. Switch between **中文 / English** at any time.
 
----
-
-## 🚀 Quick Start / 三平台安装指南
-
-### 🍎 macOS · Apple Silicon & Intel
-
-Quit AI Usage Hub or Aster before installing. Both editions share the same application ID and local data. Extract the selected archive and run the matching installer from the table above. The apps use an ad hoc signature and are not notarized by Apple.
-
-安装前请退出旧版，两种版本共用应用标识和本地目录。解压后运行上表对应的安装脚本。应用为本地签名，未经 Apple 公证。
-
-To build from source with Xcode Command Line Tools and Python 3.9+, run these commands from the repo root on macOS 14+.
-
-```sh
-zsh build.sh --aster
-open dist/Aster.app
-```
-
-Use `zsh build.sh --aster --universal` for both CPU architectures. The standard `zsh build.sh` and `sh install.sh` on Mac build the macOS 13+ dashboard without account management.
-
----
-
-### 🪟 Windows (10 / 11)
-
-Requires [Python 3.9+](https://www.python.org/downloads/) (`winget install Python.Python.3.12`).
-
-**Option A — Double-click Installer:**
-Extract the entire [Windows ZIP](https://github.com/BeztBL/ai-usage-hub/releases/download/v1.9.0/Aster-Windows.zip) and double-click **`Install_AIUsageHub_Windows.bat`** (copies program files to `%LOCALAPPDATA%\AIUsageHub\program`, creates Desktop & Start Menu shortcuts, and launches the Windows System Tray icon + standalone Edge/Chrome app window).
-
-安装 Python 3.9 或更高版本，完整解压 Windows 压缩包，双击 **`Install_AIUsageHub_Windows.bat`** 即可安装或升级。安装程序会保留本机用量账本。左键点击托盘图标打开小窗，选择「打开完整看板」或「个性化」。若未找到 Edge 或 Chrome，将使用默认浏览器。
-
-**Option B — PowerShell / Run Directly:**
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1
-# Or run directly without installing:
-python windows_app.py
-```
-
----
-
-### 🐧 Linux (x86_64 & ARM64)
-
-Requires `python3` (3.9+):
-```bash
-sh install.sh
-# Or run directly:
-python3 linux_app.py
-```
-Use `sh install.sh --no-launch` for a headless install. Installs to `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub/program` and registers an application desktop launcher.
-
----
+</details>
 
 ## Local data and privacy / 本地数据与隐私
 
@@ -159,7 +199,7 @@ Set `"privacyMode": true` in `pricing.json` or start the app with `AI_USAGE_HUB_
 | Windows | `%LOCALAPPDATA%\AIUsageHub` |
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub` |
 
-## ⚙️ CLI & Environment Variables / 命令行与环境变量
+## 命令行与环境变量 · CLI and environment variables
 
 ```bash
 python3 engine.py --cli           # Print terminal usage summary table
@@ -175,7 +215,7 @@ python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 
 ---
 
-## 🗂 Repository Layout / 目录结构
+## 目录结构 · Repository layout
 
 - `Sources/main.m` — Native macOS Cocoa + WebKit menu bar & notch-aware popover host
 - `desktop_app.py` / `win_tray.py` — Authenticated `127.0.0.1` loopback host & Win32 `ctypes` System Tray
@@ -190,6 +230,6 @@ python3 engine.py --sync-or       # Force refresh OpenRouter model pricing
 - `scripts/{macos,windows,linux}/` — Platform installers & packaging helpers
 - `tests/` — Isolated cross-platform regression test suite
 
-## 📄 License
+## License
 
 [MIT](LICENSE)

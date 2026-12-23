@@ -2,7 +2,7 @@
 
 ## Usage dashboard
 
-AI Usage Hub processes usage records locally. You can disable price downloads with `AI_USAGE_HUB_OFFLINE=1`.
+Aster processes usage records locally. You can disable price downloads with `AI_USAGE_HUB_OFFLINE=1`.
 
 - **Network access** — The usage engine fetches public OpenRouter model and media prices. It does not upload usage, transmit account data or send telemetry.
 - **Codex attribution** — The optional Switcher integration uses local profile and quota metadata. It does not read Switcher API keys. The local file `codex_attribution.json` stores hashed account or profile IDs, API provider names, switch and observation times, and quota window lengths and reset times. These records can link activity across refreshes. Keep this file and your ledger private, including when filing bug reports.

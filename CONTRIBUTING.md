@@ -1,6 +1,6 @@
-# Contributing to AI Usage Hub
+# Contributing to Aster
 
-Thank you for your interest in contributing to **AI Usage Hub**!
+Thank you for your interest in contributing to **Aster**!
 
 ## Development Principles
 
