@@ -1,0 +1,85 @@
+[Aster](../README.md) · [简体中文](installation.zh-CN.md) · [Using Aster](usage.md)
+
+# Install or update Aster
+
+## Choose a v1.9.0 package
+
+Download the archive for your system and extract it completely. The source archives on the release page require a separate build on macOS.
+
+| System | Download | Run after extracting |
+| --- | --- | --- |
+| macOS 14+ with Codex account management | [Aster Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 or 11 | [Aster for Windows](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux (x86_64 or ARM64) | [Aster for Linux](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ with the dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+
+Both Mac packages support Apple silicon and Intel. On macOS 13, choose the dashboard-only package.
+
+## What you need
+
+- **Usage dashboard** — Install [Python 3.9 or later](https://www.python.org/downloads/). The basic dashboard needs no third-party Python packages or Codex sign-in.
+- **Codex account switching on Windows and Linux** — Use Python 3.11 or later if possible. With Python 3.9 or 3.10, install `tomli` in the same Python environment to edit an existing nonempty `config.toml`.
+- **Browser sign-in and subscription quota refresh** — Aster needs access to the Codex CLI. On macOS it can also find the CLI bundled with Codex Desktop.
+
+### Verify your download
+
+Compare the archive's SHA-256 hash with its entry in [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt). Run the matching command in your download folder, substituting the archive name if needed. If the hashes differ, stop and download a fresh copy from the [release page](https://github.com/BeztBL/Aster/releases/tag/v1.9.0).
+
+| System | Command |
+| --- | --- |
+| macOS | `shasum -a 256 Aster-macOS-Universal.zip` |
+| Windows PowerShell | `Get-FileHash .\Aster-Windows.zip -Algorithm SHA256` |
+| Linux | `sha256sum Aster-Linux.tar.gz` |
+
+## Install and open
+
+**Updating?** Quit both Aster and AI Usage Hub first. Run the new installer under the same user account to keep your local ledger. On Windows and Linux, keep any existing `AI_USAGE_HUB_DATA_DIR` setting.
+
+### macOS
+
+Keep the installer and its matching `.app` together in the extracted folder. Double-click the `.command` file. It installs the app in `/Applications` and opens it in the menu bar.
+
+Both builds are ad hoc signed and have not been notarized by Apple. If macOS blocks launch, check the source and checksum. Leave your security settings in place. You can also build from source below.
+
+### Windows
+
+If needed, install Python with `winget install Python.Python.3.12`. Double-click `Install_AIUsageHub_Windows.bat` in the extracted folder. The installer creates desktop and Start menu shortcuts. Click the system tray icon for the compact view, then choose the full dashboard or customization settings. Aster uses an Edge or Chrome app window when available and falls back to your default browser.
+
+### Linux
+
+Open a terminal in the extracted `Aster-Linux` folder and run `sh install.sh`. This creates a desktop launcher and opens the local dashboard in a browser. To install without opening the dashboard, run `sh install.sh --no-launch`.
+
+## Troubleshooting
+
+**The dashboard is empty.** Check the time range and account filter. Use a supported tool once on this computer, then select **Refresh usage**. For a custom Codex directory, make sure Aster uses the same `CODEX_HOME` as Codex. For xAI, import a Unified Billing CSV. See [usage and data sources](usage.md).
+
+**Aster cannot find Codex.** Check whether `codex --version` works in a terminal. If the executable is outside Aster's search path, set `CODEX_CLI_PATH` to the absolute path of a trusted executable in the environment that starts Aster, then restart it. On Windows select the native `codex.exe`.
+
+**The Mac installer cannot find the app.** Extract the whole ZIP again and run the installer before moving either file. If prompted to quit the old version, exit both menu bar apps and retry.
+
+## Data and upgrades
+
+Aster retains the AI Usage Hub data directory. Windows and Linux install the application files in its `program` subfolder. Keep this directory private and read the [storage and privacy notes](../SECURITY.md) before sharing logs or backups.
+
+| System | Default data directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/AIUsageHub` |
+| Windows | `%LOCALAPPDATA%\AIUsageHub` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub` |
+
+## Build or run from source
+
+Run these commands from the repository root.
+
+**macOS 14+** requires Xcode Command Line Tools and Python 3.9 or later.
+
+```sh
+zsh build.sh --aster
+open dist/Aster.app
+```
+
+Use `zsh build.sh --aster --universal` to build for both architectures. On macOS, `zsh build.sh` builds the macOS 13+ dashboard only. `sh install.sh` builds and installs that dashboard.
+
+**Windows** — Run `python windows_app.py` directly or install with `.\scripts\windows\install.ps1` in PowerShell if your system permits scripts.
+
+**Linux** — Run `python3 linux_app.py` directly or install with `sh install.sh`.

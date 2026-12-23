@@ -1,0 +1,85 @@
+[Aster 项目首页](../README.zh-CN.md) · [English](installation.md) · [使用指南](usage.zh-CN.md)
+
+# 安装与升级 Aster
+
+## 选择 v1.9.0 安装包
+
+按系统下载下表中的安装包，完整解压后再运行安装程序。发布页另附的源码包在 macOS 上需要自行构建。
+
+| 系统 | 下载 | 解压后运行 |
+| --- | --- | --- |
+| macOS 14+，含 Codex 账号管理 | [Aster 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 或 11 | [Aster Windows 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux（x86_64 或 ARM64） | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+，仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+
+两个 Mac 版本都支持 Apple 芯片和 Intel 处理器。使用 macOS 13 时，请选仅含用量看板的版本。
+
+## 安装前准备
+
+- **查看用量**需要 [Python 3.9 或更高版本](https://www.python.org/downloads/)。基础看板无需安装第三方 Python 包，也无需登录 Codex。
+- **在 Windows 和 Linux 上切换 Codex 账号**建议使用 Python 3.11 或更高版本。若使用 Python 3.9 或 3.10，修改已有且非空的 `config.toml` 时，还需要在同一 Python 环境中安装 `tomli`。
+- **浏览器登录和刷新订阅额度**需要 Aster 能找到 Codex CLI。macOS 版也会查找 Codex 桌面端自带的 CLI。
+
+### 校验下载文件
+
+在下载目录中运行对应命令，文件名按实际下载的安装包替换。将结果与 [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt) 中同名文件的 SHA-256 值比对。若不一致，请停止安装，从[发布页](https://github.com/BeztBL/Aster/releases/tag/v1.9.0)重新下载。
+
+| 系统 | 命令 |
+| --- | --- |
+| macOS | `shasum -a 256 Aster-macOS-Universal.zip` |
+| Windows PowerShell | `Get-FileHash .\Aster-Windows.zip -Algorithm SHA256` |
+| Linux | `sha256sum Aster-Linux.tar.gz` |
+
+## 安装与启动
+
+**升级前请先退出 Aster 和 AI Usage Hub。** 使用原来的系统用户运行新版安装程序，沿用本地账本。Windows 和 Linux 用户若已设置 `AI_USAGE_HUB_DATA_DIR`，请保留原值。
+
+### macOS
+
+将安装脚本和对应的 `.app` 保留在同一个解压目录中，双击 `.command` 文件。安装程序会把应用安装到 `/Applications` 并启动。打开后可从菜单栏查看用量。
+
+两个版本都采用本地签名，未经 Apple 公证。如果 macOS 阻止启动，请核对下载来源和校验值，保留系统安全设置。也可以按下方说明从源码构建。
+
+### Windows
+
+如未安装 Python，可运行 `winget install Python.Python.3.12`。双击解压目录中的 `Install_AIUsageHub_Windows.bat`。安装完成后，桌面与开始菜单会出现快捷方式。单击系统托盘图标打开小窗，再选择完整看板或个性化设置。Aster 优先使用 Edge 或 Chrome 的独立应用窗口，找不到时会用默认浏览器打开。
+
+### Linux
+
+在解压后的 `Aster-Linux` 目录中打开终端，运行 `sh install.sh`。安装程序会创建桌面启动项，并在浏览器中打开本地看板。仅安装而暂不打开看板时，运行 `sh install.sh --no-launch`。
+
+## 常见问题
+
+**看板没有数据怎么办？** 先检查时间范围与账号筛选条件。在本机使用一次受支持的工具，再点击「刷新用量」。如果自定义了 Codex 目录，请确认 Aster 与 Codex 使用相同的 `CODEX_HOME`。xAI 用量需导入 Unified Billing CSV。详见[使用指南与数据来源](usage.zh-CN.md)。
+
+**Aster 找不到 Codex 怎么办？** 先在终端运行 `codex --version` 检查。如果可执行文件不在 Aster 的搜索路径中，请在启动 Aster 的环境里，将 `CODEX_CLI_PATH` 设为可信可执行文件的绝对路径，然后重启 Aster。Windows 上请选择原生的 `codex.exe`。
+
+**Mac 安装脚本找不到应用怎么办？** 重新完整解压 ZIP，在移动任何文件之前运行安装脚本。若提示旧版仍在运行，请从菜单栏退出两个版本的应用后重试。
+
+## 数据目录与旧版兼容
+
+Aster 沿用 AI Usage Hub 的数据目录。Windows 和 Linux 将程序文件安装在该目录的 `program` 子目录下。请妥善保管数据目录，分享日志或备份前先阅读[存储与隐私说明](../SECURITY.md)。
+
+| 系统 | 默认数据目录 |
+| --- | --- |
+| macOS | `~/Library/Application Support/AIUsageHub` |
+| Windows | `%LOCALAPPDATA%\AIUsageHub` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/AIUsageHub` |
+
+## 从源码构建或运行
+
+以下命令均在仓库根目录中执行。
+
+**macOS 14+** 需要 Xcode 命令行工具和 Python 3.9 或更高版本。
+
+```sh
+zsh build.sh --aster
+open dist/Aster.app
+```
+
+要同时支持两种处理器架构，请使用 `zsh build.sh --aster --universal`。在 macOS 上，`zsh build.sh` 只构建适用于 macOS 13 及以上系统的用量看板，`sh install.sh` 会构建并安装该看板。
+
+**Windows** 可运行 `python windows_app.py` 直接启动。若系统允许执行脚本，也可在 PowerShell 中运行 `.\scripts\windows\install.ps1` 安装。
+
+**Linux** 可运行 `python3 linux_app.py` 直接启动，或用 `sh install.sh` 安装。
