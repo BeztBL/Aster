@@ -10,6 +10,7 @@ const { chromium } = require('playwright');
 
 const server = `
 import os, sys, tempfile, threading
+from pathlib import Path
 from datetime import datetime, timezone
 
 def usage(include_explorer=False, total_from="", **kwargs):
@@ -28,6 +29,14 @@ def usage(include_explorer=False, total_from="", **kwargs):
 
 with tempfile.TemporaryDirectory() as root:
     os.environ.update(AI_USAGE_HUB_DATA_DIR=root, CODEX_HOME=os.path.join(root, "fake-home"), AI_USAGE_HUB_OFFLINE="1")
+    home = Path(os.environ["CODEX_HOME"])
+    home.mkdir()
+    config, auth = home / "config.toml", home / "auth.json"
+    # Older Python installations may lack the optional parser for nonempty TOML.
+    initial_config = b'model = "demo"' if sys.version_info >= (3, 11) else b''
+    config.write_bytes(initial_config)
+    initial_auth = b'{"tokens":{"account_id":"demo","access_token":"synthetic"}}'
+    auth.write_bytes(initial_auth)
     import desktop_app as app
     app.engine.compute_payload = usage
     app.is_autostart_enabled = lambda: False
@@ -35,7 +44,15 @@ with tempfile.TemporaryDirectory() as root:
     with app.Dashboard() as host:
         threading.Thread(target=host.serve_forever, daemon=True).start()
         print(f"http://127.0.0.1:{host.server_port}/#key={host.token}")
-        sys.stdin.readline()
+        for command in sys.stdin:
+            if command.strip() == "check-files":
+                current = config.read_bytes()
+                if auth.read_bytes() != initial_auth:
+                    print("unexpected auth change")
+                elif current == initial_config:
+                    print("original")
+                else:
+                    print("custom API" if b"https://service.invalid/v1" in current else "unexpected config")
         host.shutdown()
 `;
 
@@ -44,6 +61,11 @@ async function check(browser) {
     ['-u', '-B', '-c', server], { cwd: process.env.AUH_TEST_PROGRAM || path.resolve(__dirname, '..'), stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = readline.createInterface({ input: child.stdout });
   const nextWindow = async () => (await once(lines, 'line', { signal: AbortSignal.timeout(8000) }))[0];
+  const checkFiles = async expected => {
+    const result = nextWindow();
+    child.stdin.write('check-files\n');
+    assert.equal(await result, expected);
+  };
   const exited = once(child, 'close');
   try {
     const url = await nextWindow(), origin = new URL(url).origin;
@@ -89,11 +111,14 @@ async function check(browser) {
     await form.getByText('https://service.invalid/v1').waitFor();
     assert(!((await form.textContent()).includes(dummy)));
     await action(compact, 'cancel');
+    await form.waitFor({ state: 'hidden' });
+    await checkFiles('original');
     await compact.click('#asterIdentity');
     await compact.click('#asList [data-choose]');
     await action(compact, 'confirm-switch');
     await action(compact, 'done');
     await compact.locator('#asterIdentity .as-name').getByText('Lab').waitFor();
+    await checkFiles('custom API');
     assert(!await compact.evaluate(s => [sessionStorage,localStorage].some(store =>
       JSON.stringify(store).includes(s)), dummy));
     await compact.click('[data-r=all]');
@@ -154,6 +179,7 @@ async function check(browser) {
     await action(full, 'restore');
     await action(full, 'confirm-switch');
     await action(full, 'done');
+    await checkFiles('original');
     await manage(full);
     await action(full, 'remove');
     await action(full, 'confirm-remove');
