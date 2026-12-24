@@ -61,4 +61,4 @@ macOS 14 及以上需要切换账号时，请选 **Aster 通用版**。两个 Ma
 
 Aster 默认从 OpenRouter 获取公开价格。登录和刷新额度时会连接账号服务。凭据和恢复副本保存在本机，请妥善保管数据目录。[了解隐私与存储](SECURITY.md)
 
-[使用指南](docs/usage.zh-CN.md) · [工作原理](docs/architecture.zh-CN.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+[使用指南](docs/usage.zh-CN.md) · [账号切换验收用例](docs/account-checks.zh-CN.md) · [工作原理](docs/architecture.zh-CN.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可证](LICENSE)

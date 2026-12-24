@@ -1,0 +1,50 @@
+[Aster](../README.md) · [User guide](usage.md) · [简体中文](account-checks.zh-CN.md)
+
+# Codex account switching checks
+
+These four scenarios cover history filters, cancellation, failed writes and usage attribution. They use sample data or temporary directories and require no live sign-in. Each link points to a fixed version of the test.
+
+## 1. Does filtering history change the active account?
+
+**Try it.** Subscription A is active, but the latest usage came from API profile B. In the compact window, choose **All apps**, then **Latest Codex**. Refresh and select **All sources**.
+
+**Expected.** The dashboard shows B's usage while the active marker stays on A. Returning to all accounts brings the five-minute count from 99 back to 248 tokens.
+
+The [dashboard test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/dashboard_smoke.cjs#L122-L149) checks labels, selection and counts using sample data. It does not inspect credential files.
+
+## 2. Does canceling a switch change any files?
+
+**Try it.** The shared Windows and Linux desktop test starts with a sample configuration and login file. Choose the test API, review the address and cancel. Select it again, confirm the switch, then choose **Restore original settings**.
+
+**Expected.** After cancellation, both `config.toml` and `auth.json` match their original bytes. After confirmation, the configuration contains the test API address and the login file stays intact. Restoring the settings returns both files to their original state.
+
+[File comparison](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/desktop_smoke.cjs#L30-L55) · [Cancel and confirm](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/desktop_smoke.cjs#L110-L121) · [Restore settings](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/desktop_smoke.cjs#L178-L182)
+
+A [separate macOS UI test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/macos/AccountWindows.swift#L58-L68) checks the active account before confirmation and verifies that confirming twice triggers a single switch. It does not compare files after cancellation.
+
+## 3. What if a write fails halfway through a switch?
+
+**Try it.** Switch from a custom API to a subscription. Simulate a full disk when writing the account registry. The test injects the error at this step without filling the disk.
+
+**Expected.** The switch returns a storage error. The configuration, credentials, registry and activation record all match their original bytes.
+
+The [Windows and Linux test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/test_desktop_accounts.py#L199-L215) checks this specific write failure. The [macOS test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/macos/AccountLifecycle.swift#L82-L99) checks recovery of the previous credentials when the target identity fails verification.
+
+## 4. What happens to usage when the account changes mid-conversation?
+
+**Try it.** Create three 10-token events in one sample conversation. Start on subscription A and switch to B after the first event. The last event identifies B explicitly.
+
+**Expected.** A receives 10 tokens and B receives 20. The total stays at 30 tokens and the conversation count stays at one.
+
+The [attribution test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/test_codex_attribution.py#L256-L266) also checks that 20 tokens are marked as inferred. Real logs may lack account information. Check the evidence in **Activity** to see how Aster assigned a record.
+
+## Run the checks locally
+
+Run these commands from the repository root. The desktop and dashboard tests need Node.js, Playwright and Chromium. Set `CHROME_PATH` to use an existing browser. See [Contributing](../CONTRIBUTING.md#aster-account-changes) for the native macOS checks.
+
+```sh
+python3 -m unittest discover -s tests -p 'test_desktop_accounts.py'
+python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
+node tests/desktop_smoke.cjs
+node tests/dashboard_smoke.cjs
+```

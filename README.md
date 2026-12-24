@@ -61,4 +61,4 @@ The dashboard requires Python 3.9+. For Windows and Linux, use Python 3.11+ or i
 
 Aster fetches public pricing from OpenRouter by default. Login and quota checks contact account services. Saved credentials and recovery files are stored locally, so keep your data directory private. [Read about privacy and storage](SECURITY.md).
 
-[User guide](https://github.com/BeztBL/Aster/blob/main/docs/usage.md) · [How Aster works](https://github.com/BeztBL/Aster/blob/main/docs/architecture.md) · [Contributing](https://github.com/BeztBL/Aster/blob/main/CONTRIBUTING.md) · [MIT license](LICENSE)
+[User guide](https://github.com/BeztBL/Aster/blob/main/docs/usage.md) · [Account switching checks](https://github.com/BeztBL/Aster/blob/main/docs/account-checks.md) · [How Aster works](https://github.com/BeztBL/Aster/blob/main/docs/architecture.md) · [Contributing](https://github.com/BeztBL/Aster/blob/main/CONTRIBUTING.md) · [MIT license](LICENSE)

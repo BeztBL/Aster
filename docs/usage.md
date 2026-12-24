@@ -4,18 +4,31 @@
 
 ## Find your first usage records
 
-Aster reads records on your computer. **You can view usage without adding an account or signing in to Codex.** If you just started using a tool, run a task locally and refresh the dashboard.
+**You can view usage without adding an account or signing in to Codex.** Aster reads local records. If you just started using a tool, run a task on this computer and refresh the dashboard.
 
-1. Pick a platform and time range in the compact window. **Open full dashboard** keeps your platform, account and time range.
-2. Check **Overview** for trends and model rankings. To investigate a spike, narrow the time range with **Custom** and open **Activity** to inspect models, conversations or Codex accounts.
-3. Check the attribution details to see why a Codex event was assigned to an account. In the compact window, **Usage details** shows how many tokens relied on inference.
+Choose **Open full dashboard** in the compact window to keep your platform, account and time range. **If the dashboard is empty**, select **All platforms** and **All time** and clear any account or model filters. If records are still missing, check the sources below or see [troubleshooting](installation.md#troubleshooting).
+
+### How do I investigate a spike?
+
+This example uses sample data to find the busiest day of the week for Codex and see which tasks drove the spike.
+
+![Aster example with markers on Codex (1), 7 days (2), the December 12 peak of 850K tokens (3) and Custom (4).](images/usage.png)
+
+1. Under **Platforms**, select **Codex**. Leave **Accounts & APIs** and **All models** selected.
+2. Choose **7 days** in the top right. The weekly total is **2.5 million tokens**.
+3. Read the daily **Usage trend**. The peak is **850,000 tokens on December 12**. The model rankings below still cover the whole week.
+4. Choose **Custom** and set both dates to December 12. Click a model in the updated rankings to open **Activity**. Expand a row to see the token breakdown. Click the conversation ID to see other records from that conversation.
+
+Here, the top model for December 12 is `gpt-5.2`. Its 09:00 conversation used 510,000 tokens, or 60% of that day's total.
+
+### Where records come from
 
 | Source | How to add records |
 | --- | --- |
 | Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness | Aster reads local logs automatically. For custom directories, check [search paths and environment variables](architecture.md). |
 | xAI | Select **xAI → Import CSV** in the compact window or **Preferences → System → Import xAI CSV** in the full dashboard. Choose a Unified Billing CSV exported from xAI. |
 
-Intraday charts and the last five minutes include only events with a known time. Records with just a date still count toward daily totals. If records are missing, check the time range, platform and account filters or see [troubleshooting](installation.md).
+Intraday charts and the last five minutes include only events with a known time. Records with just a date still count toward daily totals.
 
 ## Compare subscriptions with API pricing
 
@@ -29,6 +42,8 @@ In the full dashboard, open **Preferences → Subscriptions** and check the mont
 ## View history and switch accounts
 
 **Selecting an account in the usage list only filters records.** The current selection shows your active configuration. **Last logged** shows the source of the most recent timed usage event. These can differ just after a switch, before the new account records any usage.
+
+Check **Activity** for the evidence behind each event. In the compact window, **Usage details** shows how many tokens relied on inference.
 
 ### Add an account
 
@@ -44,6 +59,8 @@ Open **Codex → Manage accounts → Add account** at the top of either dashboar
 3. Confirm the switch. On macOS, Aster coordinates a Codex Desktop restart. On Windows and Linux, reopen your clients manually. Verify the active account before starting a new task.
 
 To return to your earlier settings on Windows and Linux, close the clients and select **Manage accounts → Restore original settings**. Restore them before moving your Codex home or removing Aster data.
+
+See the [account switching checks](account-checks.md) for cancellation, failed writes and usage split across accounts.
 
 ## Customize the compact window
 
