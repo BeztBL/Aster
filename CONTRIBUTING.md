@@ -31,11 +31,27 @@ On macOS 14+, build the optional app before running its UI checks. The custom AP
 ```sh
 zsh build.sh --aster
 zsh tests/macos/run-account-smoke.sh
+zsh tests/macos/run-quota-smoke.sh
+python3 tests/macos/installer_smoke.py
 zsh tests/macos/run-custom-api-smoke.sh
 zsh tests/macos/run-account-ui.sh
 ```
 
-Run `node tests/desktop_smoke.cjs` with Playwright and Chrome or Edge to exercise both dashboard views with a temporary Codex home. Use `bash scripts/package-desktop.sh` on a Unix host with zip and tar to create both Windows and Linux packages. The release workflow checks the installed packages and builds the two Universal Mac apps. Each release tag expects a matching `docs/releases/vX.Y.Z.md` file.
+Run `node tests/desktop_smoke.cjs` with Playwright and Chrome or Edge to exercise both dashboard views with a temporary Codex home. Use `bash scripts/package-desktop.sh` on a Unix host with zip and tar to create both Windows and Linux packages. Push and pull request checks include Swift parsing, isolated Mac installer scenarios and browser tests on Linux, plus installation tests on Linux and Windows. Run the workflow manually for native Mac tests, or set the repository variable `MACOS_CI=true` to run them on every change.
+
+## Publishing
+
+A `vX.Y.Z` tag must match `Info.plist` and have a `docs/releases/vX.Y.Z.md` file. Normally the tag workflow runs the native Mac suite and builds both Universal apps on a hosted Mac.
+
+If hosted Macs are unavailable, a maintainer can use a trusted Mac. Start from a clean checkout of the exact commit to release. Run the Python suite on 3.9, 3.11 and 3.13, then run `zsh scripts/package-macos.sh`. This builds and verifies both architectures and signatures and tests migration, quota refresh and installer rollback. Create an unpublished GitHub release draft for the intended tag with the full commit SHA as `target_commitish`. Upload only the two generated Mac ZIPs. Before pushing the tag, include the numeric draft ID and local file digests as trailers in the annotated tag message, separated from the title by a blank line.
+
+```text
+Mac-Draft: <release ID>
+Aster-SHA256: <SHA-256 of Aster-macOS-Universal.zip>
+AIUsageHub-SHA256: <SHA-256 of AIUsageHub-macOS-Universal.zip>
+```
+
+The workflow checks the draft target, pinned hashes, Mach-O slices, metadata, permissions and bundled resources. It adds the tested Windows and Linux packages and checks all five remote file digests before publishing. The maintainer is responsible for the native build and signature tests in this mode.
 
 ## Adding a New AI Tool Parser
 

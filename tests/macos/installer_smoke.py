@@ -2,6 +2,7 @@
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -51,6 +52,32 @@ launchctl() {
 """
 
 
+# On Linux run the same zsh installer logic with portable substitutes for
+# Apple's copy and plist utilities. Native runs still use the real tools.
+PORTABLE = r"""
+ditto() { cp -R "$1" "$2"; }
+plutil() {
+  python3 - "$2" "${@[-1]}" <<'PYTHON'
+import plistlib, sys
+with open(sys.argv[2], 'rb') as f:
+    value = plistlib.load(f)
+for key in sys.argv[1].split('.'):
+    if isinstance(value, list):
+        value = value[int(key)]
+    elif key in value:
+        value = value[key]
+    else:
+        sys.exit(1)
+if isinstance(value, list):
+    value = len(value)
+elif isinstance(value, bool):
+    value = str(value).lower()
+print(value)
+PYTHON
+}
+"""
+
+
 class InstallerTests(unittest.TestCase):
     def exercise(self, case, events, expected="new", success=True):
         with tempfile.TemporaryDirectory(prefix="Aster test ") as tmp:
@@ -80,7 +107,8 @@ class InstallerTests(unittest.TestCase):
             source = INSTALLER.read_text().replace("/Applications/", "$HOME/Applications/")
             self.assertIn('destination="$HOME/Applications/Aster.app"', source)
             self.assertIn('mktemp -d "$HOME/Applications/.aster-install.', source)
-            script.write_text(STUBS + source)
+            extra = "" if sys.platform == "darwin" else PORTABLE
+            script.write_text(STUBS + extra + source)
             result = subprocess.run(["/bin/zsh", "-f", script], cwd=home,
                                     env={"HOME": tmp, "CASE": case}, timeout=15, text=True, capture_output=True)
             self.assertEqual(result.returncode == 0, success, (case, result.stdout, result.stderr))

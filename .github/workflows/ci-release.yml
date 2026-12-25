@@ -36,7 +36,41 @@ jobs:
       - name: Run unit test suite
         run: python -m unittest discover -s tests -v
 
+  macos-checks:
+    name: Check Swift syntax, Mac installers and rollback
+    runs-on: ubuntu-24.04
+    outputs:
+      draft: ${{ steps.source.outputs.draft }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Check Mac sources and exercise the installer in isolation
+        run: |
+          swiftc -parse Sources/Accounts/{Native,SwitcherCore}/*.swift tests/macos/*.swift
+          if ! command -v zsh >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq zsh
+          fi
+          for file in build.sh scripts/package-macos.sh scripts/macos/* tests/macos/*.sh; do
+            zsh -n "$file"
+          done
+          bash -n scripts/release-draft.sh
+          python3 tests/macos/installer_smoke.py
+      - name: Check tag and select Mac package source
+        id: source
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          test "$GITHUB_REF_NAME" = "v$version"
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+          bash scripts/release-draft.sh select
+
   package-macos:
+    needs: macos-checks
+    if: >-
+      needs.macos-checks.outputs.draft == '' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || vars.MACOS_CI == 'true')
     name: Test macOS and build Universal packages
     # One Apple Silicon host runs the full Mac suite and cross-compiles Intel.
     runs-on: ${{ inputs.macos_runner || 'macos-26' }}
@@ -58,22 +92,8 @@ jobs:
           python-version: "3.13"
       - name: Run macOS tests with Python 3.13
         run: python -m unittest discover -s tests -v
-      - name: Check macOS upgrades and rollback
-        run: python tests/macos/installer_smoke.py
-      - name: Build both Universal apps and test account recovery
-        run: |
-          zsh build.sh
-          zsh build.sh --aster --universal
-          zsh tests/macos/run-account-smoke.sh
-          zsh tests/macos/run-quota-smoke.sh
-          mkdir release-mac release-aster
-          cp -R dist/AIUsageHub.app release-mac/
-          cp -R dist/Aster.app release-aster/
-          cp scripts/macos/Install_AIUsageHub.command README.md LICENSE SECURITY.md release-mac/
-          cp scripts/macos/Install_Aster.command README.md LICENSE SECURITY.md release-aster/
-          chmod +x release-*/*.command
-          (cd release-mac && ditto -c -k --keepParent . ../AIUsageHub-macOS-Universal.zip)
-          (cd release-aster && ditto -c -k --keepParent . ../Aster-macOS-Universal.zip)
+      - name: Build both Universal apps and test account recovery, quotas and upgrades
+        run: zsh scripts/package-macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Aster-macOS
@@ -104,6 +124,7 @@ jobs:
           test -x "$AI_USAGE_HUB_DATA_DIR/program/start"
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
           export CHROME_PATH="$(command -v google-chrome)"
+          node tests/dashboard_smoke.cjs
           node tests/macos/account_controls.cjs
           AUH_TEST_PROGRAM="$AI_USAGE_HUB_DATA_DIR/program" node tests/desktop_smoke.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -167,19 +188,33 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package-macos, verify-windows]
+    needs: [macos-checks, package-macos, verify-windows]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.macos-checks.result == 'success' && needs.verify-windows.result == 'success' &&
+      (needs.package-macos.result == 'success' ||
+       (needs.package-macos.result == 'skipped' && needs.macos-checks.outputs.draft != ''))
+    env:
+      DRAFT_ID: ${{ needs.macos-checks.outputs.draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: packages
           merge-multiple: true
+      - name: Retrieve Mac builds pinned by the maintainer in the tag
+        if: env.DRAFT_ID != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-draft.sh download
       - name: Verify packages and generate checksums
         run: |
+          python3 scripts/verify-macos.py packages
           cd packages
           for f in Aster-macOS-Universal.zip AIUsageHub-macOS-Universal.zip Aster-Windows.zip; do
             unzip -tq "$f"
@@ -190,9 +225,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleShortVersionString"])')"
-          test "$GITHUB_REF_NAME" = "v$version"
+          if [[ -n "$DRAFT_ID" ]]; then
+            bash scripts/release-draft.sh publish
+            exit 0
+          fi
           notes="docs/releases/$GITHUB_REF_NAME.md"
-          test -s "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Aster $GITHUB_REF_NAME" \
             --notes-file "$notes" packages/{Aster-macOS-Universal.zip,AIUsageHub-macOS-Universal.zip,Aster-Windows.zip,Aster-Linux.tar.gz,SHA256SUMS.txt}
