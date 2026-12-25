@@ -2,30 +2,31 @@
 # A maintainer can bind already-tested Mac archives to an annotated release tag
 # when the hosted Mac pool has no capacity. No draft is used by default.
 set -euo pipefail
-[[ "$GITHUB_REF" == refs/tags/v* ]]
-[[ "$(git rev-parse "$GITHUB_REF^{commit}")" == "$(git rev-parse HEAD)" ]]
+fail() { echo "$1" >&2; exit 1; }
+[[ "$GITHUB_REF" == refs/tags/v* ]] || fail "Expected a release tag"
+[[ "$(git rev-parse "$GITHUB_REF^{commit}")" == "$(git rev-parse HEAD)" ]] || fail "Wrong tag target"
 if [[ "$(git cat-file -t "$GITHUB_REF")" == tag ]]; then
   trailers=$(git cat-file tag "$GITHUB_REF" | git interpret-trailers --parse)
-  draft=$(awk '$1=="Mac-Draft:" {print $2}' <<< "$trailers")
+  draft=$(awk '$1=="Mac-Draft:" {print (NF == 2 ? $2 : "invalid")}' <<< "$trailers")
 else
   draft=""
 fi
 if [[ -z "$draft" ]]; then
-  [[ "$1" == select ]]
+  [[ "$1" == select ]] || fail "Missing draft ID"
   exit 0
 fi
-[[ "$draft" =~ ^[0-9]+$ ]]
+[[ "$draft" =~ ^[0-9]+$ ]] || fail "Invalid draft ID"
 sums=()
 for app in Aster AIUsageHub; do
-  sha=$(awk -v key="$app-SHA256:" '$1==key {print $2}' <<< "$trailers")
-  [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+  sha=$(awk -v key="$app-SHA256:" '$1==key {print (NF == 2 ? $2 : "invalid")}' <<< "$trailers")
+  [[ "$sha" =~ ^[a-f0-9]{64}$ ]] || fail "Invalid or missing $app SHA-256"
   sums+=("$sha  $app-macOS-Universal.zip")
 done
 if [[ "$1" == select ]]; then
   echo "draft=$draft" >> "$GITHUB_OUTPUT"
   exit 0
 fi
-[[ "$draft" == "$DRAFT_ID" ]]
+[[ "$draft" == "$DRAFT_ID" ]] || fail "Draft ID changed"
 route="repos/$GITHUB_REPOSITORY/releases/$draft"
 check_draft() {
   gh api "$route" | jq -e --arg tag "$GITHUB_REF_NAME" --arg commit "$(git rev-parse HEAD)" '
@@ -37,7 +38,7 @@ if [[ "$1" == download ]]; then
   for app in Aster AIUsageHub; do
     name="$app-macOS-Universal.zip"
     id="$(jq -er --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded") | .id' <<< "$release")"
-    [[ "$id" =~ ^[0-9]+$ ]]
+    [[ "$id" =~ ^[0-9]+$ ]] || fail "Invalid asset ID"
     gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "packages/$name"
   done
   (cd packages && printf '%s\n' "${sums[@]}" | sha256sum --check -)
