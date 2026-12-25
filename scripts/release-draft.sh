@@ -50,6 +50,7 @@ elif [[ "$1" == publish ]]; then
   check_draft | jq -er '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | sort > "$RUNNER_TEMP/actual"
   diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
   gh api --method PATCH "$route" -F draft=false -f make_latest=true -F prerelease=false \
+    -f tag_name="$GITHUB_REF_NAME" -f target_commitish="$(git rev-parse HEAD)" \
     -f name="Aster $GITHUB_REF_NAME" -F "body=@docs/releases/$GITHUB_REF_NAME.md" --jq .html_url
 else
   exit 2
