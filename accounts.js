@@ -182,6 +182,7 @@
     }
     if (Number.isFinite(next)) expiryTimer = setTimeout(() => {
       updateReadings();
+      window.AsterDesktopAccounts?.updateQuotas(accounts);
       window.refreshAsterQuota?.();
     }, Math.min(next - now + 1, 2147483647));
   }

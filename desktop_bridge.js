@@ -25,14 +25,14 @@
     if (!response.ok) throw new Error(await response.text());
     return response;
   }
-  let accountRead = 0, pendingRead;
+  let accountRead = 0, pendingRead, quotaTimer;
   let pickerOpen = false, managerList = false;
-  function pollQuota() {
+  function pollQuota(opened = false) {
     clearTimeout(pendingRead);
     if (stopped || document.hidden || !window.ASTER_ACCOUNTS) return;
     // The server returns the current values immediately. Subsequent list reads
     // only observe the per-profile jobs, without issuing additional CLI calls.
-    accounts({action:'pollQuota', scope:pickerOpen || managerList ? 'all' : 'active'})
+    accounts({action:'pollQuota', scope:pickerOpen || managerList ? 'all' : 'active', opened})
       .catch(() => status(t('账号读取失败','Cannot load accounts'), true));
   }
   function followQuota() {
@@ -103,6 +103,7 @@
   function exit() {
     stopped = true;
     clearInterval(timer);
+    clearInterval(quotaTimer);
     clearTimeout(pendingRead);
     channel?.close();
     sessionStorage.removeItem('usageHubKey');
@@ -154,7 +155,7 @@
     if (action === 'accountPicker' || action === 'accountManagerList') {
       if (action === 'accountPicker') pickerOpen = value === true;
       else managerList = value === true;
-      if (value) pollQuota();
+      if (value) pollQuota(true);
       return;
     }
     if (action === 'accountManage') return window.AsterDesktopAccounts.manage();
@@ -211,13 +212,17 @@
         }
       };
     }
-    const poll = () => {
-      pollQuota();
+    const pollUsage = () => {
       if (!busy && !document.hidden) run(refresh);
     };
-    timer = setInterval(poll, 30000);
-    document.addEventListener('visibilitychange', poll);
-    pollQuota();
+    // A ledger scan may block the usage queue. Refresh quota independently.
+    quotaTimer = setInterval(pollQuota, 25000);
+    timer = setInterval(pollUsage, 30000);
+    document.addEventListener('visibilitychange', () => {
+      pollQuota(true);
+      pollUsage();
+    });
+    pollQuota(true);
     run(refresh);
   }
   window.AUHDesktop = { start, post, accounts, privacy: () => current?.privacyMode !== false };

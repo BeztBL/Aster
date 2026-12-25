@@ -1169,9 +1169,13 @@ public struct CodexClient: AccountClient {
         // supply only rateLimits, which may also refer to a different model.
         let candidates = [value["rateLimitsByLimitId"]?["codex"], value["rateLimits"]]
         for case let .object(bucket)? in candidates {
-            if let id = bucket["limitId"]?.stringValue, !id.isEmpty, id.lowercased() != "codex" { continue }
+            switch bucket["limitId"] {
+            case .none, .null: break
+            case let .string(id) where id.isEmpty || id.lowercased() == "codex": break
+            default: continue
+            }
             let windows = [bucket["primary"], bucket["secondary"]].compactMap(parseWindow)
-            if !windows.isEmpty { return windows }
+            if windows.contains(where: WeeklyUsageNormalizer.supports) { return windows }
         }
         return []
     }

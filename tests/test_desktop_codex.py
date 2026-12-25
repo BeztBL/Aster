@@ -124,6 +124,54 @@ class AccountServiceTests(unittest.TestCase):
             self.assertFalse(any(row.get("failed") or row.get("stale") for row in renewed))
             self.assertEqual(quota.call_count, 6)
 
+    def test_codex_bucket_selection(self):
+        five = dict(usedPercent=20, windowDurationMins=300, resetsAt=3000000000)
+        week = dict(usedPercent=61, durationMinutes=10080, resetsAt=3000000080)
+        main = dict(limitId="codex", primary=five)
+        legacy = dict(secondary=week)
+        foreign = dict(limitId="another-model", primary=five)
+        def pick(named, fallback):
+            return codex._codex_limits(dict(rateLimitsByLimitId=dict(codex=named), rateLimits=fallback))
+        self.assertIs(pick(main, legacy), main)
+        for unusable in (None, True, foreign, dict(planType="plus"),
+                         dict(primary=dict(five, resetsAt=0)), dict(primary=dict(five, usedPercent=-1)),
+                         dict(secondary=dict(week, durationMinutes=60))):
+            self.assertIs(pick(unusable, legacy), legacy)
+            with self.assertRaisesRegex(AccountError, "quota_unavailable"):
+                pick(unusable, foreign)
+
+    def test_reopen_reset_and_corrected_login(self):
+        self.home.mkdir()
+        (self.home / "auth.json").write_bytes(LOGIN)
+        saved = self.service.handle(dict(action="capture"))
+        self.assertNotIn("importedID", saved)
+        ident = saved["accounts"][0]["id"]
+        request = dict(action="pollQuota", scope="active", opened=True)
+        expired = dict(primary=dict(usedPercent=85, windowDurationMins=300, resetsAt=1))
+        with patch.object(codex, "codex_executable", return_value="mock"), \
+             patch.object(codex, "_quota", return_value=(expired, LOGIN)) as quota:
+            self.service.handle(request)
+            self._settled()
+            self.assertFalse(self.service.handle(request)["accounts"][0]["refreshing"])
+            self.service.next_read[ident] -= 7
+            self.assertFalse(self._poll()[0]["refreshing"])
+            self.assertTrue(self.service.handle(request)["accounts"][0]["refreshing"])
+            self._settled()
+            self.assertEqual(quota.call_count, 2)
+
+            future = int(time.time()) + 100
+            self.service.store.update_quota(ident, dict(primary=dict(expired["primary"], resetsAt=future)))
+            quota.side_effect = OSError("temporary failure")
+            with patch.object(time, "time", return_value=future + 1):
+                self.assertTrue(self._poll()[0]["refreshing"])
+            self.assertTrue(self._settled()[0]["failed"])
+            self.assertFalse(self.service.handle(request)["accounts"][0]["refreshing"])
+            self.service.handle(dict(action="capture"))
+            quota.side_effect = None
+            self.assertTrue(self.service.handle(request)["accounts"][0]["refreshing"])
+            self.assertFalse(self._settled()[0]["failed"])
+            self.assertEqual(quota.call_count, 4)
+
     def test_slow_read_does_not_block_switch_or_restore_removed_account(self):
         one = self.service.store.import_login(LOGIN)["accounts"][0]["id"]
         two = self.service.store.import_login(LOGIN.replace(b"demo-account", b"second"))["accounts"][1]["id"]
@@ -179,6 +227,7 @@ class AccountServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(AccountError, 'cli_missing'):
                 self.service.handle(dict(action='login'))
             for request in (None, {'action': 'login', 'executable': 'untrusted'}, {'action': 'run'},
+                            {'action':'pollQuota','scope':'active','opened':'yes'},
                             {'action':'pollQuota','scope':'unsupported'}, {'action':'pollQuota'}):
                 with self.assertRaisesRegex(AccountError, 'invalid_request'):
                     self.service.handle(request)

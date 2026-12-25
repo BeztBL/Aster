@@ -1,6 +1,6 @@
 // Optional: node tests/desktop_smoke.cjs with Playwright and Chromium (or CHROME_PATH).
-// Exercise the actual loopback routes, response headers and browser bridge. Only
-// the data source and OS window launcher are replaced, so no user logs are read.
+// Exercise the loopback routes, response headers and browser bridge using a
+// temporary profile, synthetic usage and a stubbed OS window launcher.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -55,6 +55,48 @@ with tempfile.TemporaryDirectory() as root:
                     print("custom API" if b"https://service.invalid/v1" in current else "unexpected config")
         host.shutdown()
 `;
+
+// Exercise the installed browser code without launching Codex. Only this page
+// replaces the accounts route, so switch and restore still test the actual server.
+async function checkQuota(context, url) {
+  const page = await context.newPage();
+  const now = Date.UTC(2026, 11, 15, 10) / 1000;
+  await page.clock.install({ time: new Date((now - 60) * 1000) });
+  await page.clock.pauseAt(new Date(now * 1000));
+  const rows = [
+    { id: 'first', kind: 'account', active: true, label: 'One', five: 72, week: 83,
+      reset5: now + 600, reset7: now + 86400, fetchedAt: now },
+    { id: 'second', kind: 'account', active: false, label: 'Two', five: null, week: null }
+  ];
+  const polls = [];
+  const next = { five: 37, week: 61, reset5: now + 5, reset7: now + 86400, fetchedAt: now };
+  await page.route(new URL('/api/accounts', url).href, route => {
+    const { action, scope, opened } = route.request().postDataJSON();
+    if (action === 'pollQuota') {
+      polls.push({ scope, opened });
+      if (scope === 'all') Object.assign(rows[1], next);
+    } else if (action !== 'list') return route.fulfill({ status: 400 });
+    return route.fulfill({ json: { accounts: rows, busy: false } });
+  });
+  await page.goto(url);
+  await page.locator('#asterIdentity').getByText('72%').waitFor();
+  assert.deepEqual(polls.at(-1), { scope: 'active', opened: true });
+  await page.click('#asterIdentity');
+  await page.locator('#asList .as-item').nth(1).getByText('37%').waitFor();
+  assert.deepEqual(polls.at(-1), { scope: 'all', opened: true });
+  next.five = 36; // Distinguish the manager's poll from the list response.
+  await page.click('#asManage');
+  const second = page.locator('#asterManager .am-quota').nth(1);
+  await second.filter({ hasText: '5h 36%' }).waitFor();
+  await page.clock.fastForward(6000);
+  assert.match(await second.textContent(), /5h — · 7d 61%/);
+  assert.match(await page.locator('#asterManager .am-quota').first().textContent(), /5h 72% · 7d 83%/);
+  Object.assign(next, { five: 99, reset5: now + 18000, fetchedAt: now + 25 });
+  await page.clock.fastForward(19001); // First scheduled poll at +25 s.
+  await second.filter({ hasText: '5h 99% · 7d 61%' }).waitFor();
+  assert.deepEqual(polls.at(-1), { scope: 'all', opened: false });
+  await page.close();
+}
 
 async function check(browser) {
   const child = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'),
@@ -186,6 +228,9 @@ async function check(browser) {
     await full.locator('#asterManager [data-am-action=add]').waitFor();
     await action(full, 'close');
     await compact.locator('#asterIdentity .as-name').getByText('Choose account').waitFor();
+    await full.close();
+    await compact.close();
+    await checkQuota(context, url);
     assert.deepEqual(errors, []);
     await context.close();
   } finally {

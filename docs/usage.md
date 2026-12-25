@@ -58,7 +58,7 @@ Opening the dashboard checks the current subscription’s five-hour and weekly l
 
 The timestamp shows the last successful read. If one account shows **Failed**, the others can still update. Once a reset time passes, that window shows a dash until it refreshes. The other window remains visible if still valid. Checking quotas leaves your active account and reset credits unchanged.
 
-While the dashboard is visible, macOS checks about every 25 seconds and Windows and Linux about every 30 seconds. The Mac menu bar checks the current subscription about every 50 seconds in the background. Overlapping reads are combined and provider usage may lag.
+All three platforms check about every 25 seconds while the dashboard is visible. Reopening within five seconds reuses the previous request. On Windows and Linux, hidden dashboards pause polling and check again when you return. The Mac menu bar checks the current subscription about every 50 seconds in the background. Overlapping reads are combined and provider usage may lag.
 
 ### Switch safely
 

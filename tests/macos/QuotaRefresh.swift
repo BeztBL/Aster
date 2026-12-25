@@ -108,6 +108,16 @@ private struct QuotaRefresh {
         let old = now.addingTimeInterval(-3600)
         let recent = now.addingTimeInterval(-2)
         let weeklyReset = now.addingTimeInterval(86400)
+        let five = RateLimitWindow(usedPercent: 23, windowDurationMins: 300, resetsAt: weeklyReset.timeIntervalSince1970)
+        let week = RateLimitWindow(usedPercent: 63, windowDurationMins: 10080, resetsAt: weeklyReset.timeIntervalSince1970)
+        let zeroReset = RateLimitWindow(usedPercent: 8, windowDurationMins: 300, resetsAt: 0)
+        let shortOnly = try WeeklyUsageNormalizer.normalize([five])
+        let longOnly = try WeeklyUsageNormalizer.normalize([week, zeroReset])
+        try check(shortOnly.fiveHourRemainingPercent == 77 && shortOnly.remainingPercent == nil,
+                  "A five-hour sample must not invent a weekly percentage")
+        try check(longOnly.remainingPercent == 37 && longOnly.fiveHourRemainingPercent == nil,
+                  "A missing reset must not hide the valid weekly window")
+        print("PASS  Independent five-hour and weekly readings, invalid reset ignored")
         let expired = WeeklyUsage(remainingPercent: 61, resetsAt: weeklyReset, fiveHourRemainingPercent: 8,
                                   fiveHourResetsAt: now.addingTimeInterval(-1))
         let credit = BankedResetCredit(id: "fixture", status: "available", resetType: "codexRateLimits",

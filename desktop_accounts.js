@@ -109,11 +109,13 @@
       const time = a.fetchedAt ? new Date(a.fetchedAt * 1000).toLocaleTimeString([], {
         hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
       }) : '';
+      const due = [a.reset5, a.reset7].some(epoch => epoch > 0 && epoch <= Date.now()/1000);
       const state = a.refreshing ? t('刷新中…','Updating…') :
-        a.failed ? t('刷新失败','Refresh failed') : a.stale && time ? t('上次记录','Cached') : '';
+        a.failed ? t('刷新失败','Refresh failed') : due ? t('待刷新','Refresh due') :
+        a.stale && time ? t('上次记录','Cached') : '';
       line.textContent = ['5h ' + remaining(a.five,a.reset5), '7d ' + remaining(a.week,a.reset7),
         state, time].filter(Boolean).join(' · ');
-      line.classList.toggle('am-stale', Boolean(a.stale || a.failed));
+      line.classList.toggle('am-stale', Boolean(due || a.stale || a.failed));
     }
   }
   function close() {

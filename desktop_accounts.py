@@ -469,7 +469,7 @@ class DesktopAccounts:
                 reg["activeAccountID"] = row["id"]
                 row["lastUsedAt"] = _date()
         tx.set(self._secret(row), raw)
-        return self._finish(tx, reg)
+        return dict(self._finish(tx, reg), importedID=row["id"])
 
     def import_login(self, auth_bytes: bytes, name=""):
         tx = _Changes()
@@ -529,11 +529,13 @@ class DesktopAccounts:
         tx.set(self.usage, _json(usage))
         tx.set(self.plans, _json(plans))
 
-    def update_quota(self, id, limits: dict):
-        tx = _Changes()
-        reg = self._load(tx)
-        row = self._find(reg, id)
-        _check(not row.get("apiProvider") and isinstance(limits, dict), "quota_unavailable")
+    @classmethod
+    def quota_windows(cls, limits):
+        if not isinstance(limits, dict):
+            return {}
+        limit_id = limits.get("limitId")
+        if limit_id is not None and (not isinstance(limit_id, str) or limit_id.lower() not in ("", "codex")):
+            return {}
         usage = {}
         longest_week = 0
         for name in ("primary", "secondary"):
@@ -545,18 +547,32 @@ class DesktopAccounts:
             if (type(used) not in (float, int) or not 0 <= used <= 100
                     or type(duration) not in (float, int)):
                 continue
+            # Older versions can omit the deadline. Never accept an explicitly
+            # invalid deadline or replace a good reading with a malformed one.
+            epoch = period.get("resetsAt")
+            if epoch is not None and (type(epoch) not in (int, float) or not 0 < epoch < 32503680000):
+                continue
             # Keep the same 6–8 day tolerance as the native weekly normalizer.
             if 6 * 1440 <= duration <= 8 * 1440 and duration > longest_week:
                 longest_week = duration
                 duration = 10080
             elif duration != 300:
                 continue
-            _, _, amount, date = self._periods[duration]
+            _, _, amount, date = cls._periods[duration]
+            if duration == 300 and amount in usage:
+                continue
             usage[amount] = int(100 - used + 0.5)
             usage.pop(date, None)
-            epoch = period.get("resetsAt")
-            if type(epoch) in (int, float) and 0 < epoch < 32503680000:
+            if epoch is not None:
                 usage[date] = _date(epoch)
+        return usage
+
+    def update_quota(self, id, limits: dict):
+        tx = _Changes()
+        reg = self._load(tx)
+        row = self._find(reg, id)
+        _check(not row.get("apiProvider") and isinstance(limits, dict), "quota_unavailable")
+        usage = self.quota_windows(limits)
         _check(usage, "quota_unavailable")
         if limits.get("planType") in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
             row["plan"] = limits["planType"]

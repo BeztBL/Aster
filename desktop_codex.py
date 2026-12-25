@@ -92,6 +92,17 @@ def _read_auth(home):
     return path.read_bytes()
 
 
+def _codex_limits(result):
+    # A model-specific default bucket is not the user's Codex quota. Older
+    # CLIs may omit limitId or only provide the legacy rateLimits bucket.
+    by_id = result.get("rateLimitsByLimitId")
+    primary = by_id.get("codex") if isinstance(by_id, dict) else None
+    for bucket in (primary, result.get("rateLimits")):
+        if DesktopAccounts.quota_windows(bucket):
+            return bucket
+    raise AccountError("quota_unavailable")
+
+
 def _quota(executable, auth):
     with tempfile.TemporaryDirectory(prefix="aster-quota-") as folder:
         home = Path(folder)
@@ -102,15 +113,12 @@ def _quota(executable, auth):
             timeout.start()
             try:
                 _write(process, {"id": 1, "method": "initialize", "params": {
-                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.1"}}})
+                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.2"}}})
                 _result(process, 1)
                 _write(process, {"method": "initialized"})
                 _write(process, {"id": 2, "method": "account/rateLimits/read"})
                 result = _result(process, 2)
-                limits = (result.get("rateLimitsByLimitId") or {}).get("codex") or result.get("rateLimits")
-                if not isinstance(limits, dict):
-                    raise AccountError("quota_unavailable")
-                return limits, _read_auth(home)
+                return _codex_limits(result), _read_auth(home)
             finally:
                 timeout.cancel()
                 _stop(process)
@@ -118,6 +126,10 @@ def _quota(executable, auth):
 
 class AccountService:
     """Share one bounded quota reader across all local dashboard windows."""
+
+    # One clock for all browser tabs. Keep the same minimum ages as AsterAccounts.swift.
+    POLL_MIN_SECONDS = 15
+    OPEN_MIN_SECONDS = 5
 
     def __init__(self, data_dir, codex_home):
         self.store = DesktopAccounts(data_dir, codex_home)
@@ -173,11 +185,18 @@ class AccountService:
             if process.returncode != 0:
                 raise AccountError("login_failed")
             snapshot = self.store.import_login(_read_auth(Path(folder.name)))
-            return dict(snapshot, login="complete")
+            return dict(self._new_login(snapshot), login="complete")
         except (AccountError, OSError):
             return dict(self.store.handle({"action": "list"}), login="failed")
         finally:
             self._cancel()
+
+    def _new_login(self, snapshot):
+        ident = snapshot.pop("importedID")
+        # A corrected login shouldn't inherit the old credential's retry delay.
+        self.next_read.pop(ident, None)
+        self.failures.pop(ident, None)
+        return snapshot
 
     def _read_quota(self, ident):
         # Only the short reads and writes need the profile lock. A slow or
@@ -190,7 +209,7 @@ class AccountService:
                 previous = self.store.profile_auth(ident)
             limits, auth = _quota(codex_executable(), previous)
             with self.lock:
-                if self.closed or self.store.profile_auth(ident) != previous:
+                if self.closed or ident not in self.next_read or self.store.profile_auth(ident) != previous:
                     return False
                 if previous != auth:
                     self.store.refresh_auth(ident, previous, auth)
@@ -209,7 +228,7 @@ class AccountService:
                     self.next_read[ident] = time.monotonic() + 25 * 2 ** (count - 1)
         return success
 
-    def _schedule(self, snapshot, scope, manual=False):
+    def _schedule(self, snapshot, scope, manual=False, opened=False):
         now = time.monotonic()
         jobs = []
         for row in sorted(snapshot["accounts"], key=lambda a: not a["active"]):
@@ -217,11 +236,18 @@ class AccountService:
                 continue
             ident = row["id"]
             if ident not in self.pending:
-                if not manual and now < self.next_read.get(ident, 0):
-                    continue
-                # The UI polls every 30s. Leave room for timer drift and
-                # coalesce poll requests from the picker and explorer.
-                self.next_read[ident] = now + 25
+                deadline = self.next_read.get(ident, 0)
+                if not manual and now < deadline:
+                    # Failed reads keep their backoff. Successful reads can be
+                    # repeated after 5s on open, or when a reset just passed.
+                    if ident in self.failures:
+                        continue
+                    fetched = row.get("fetchedAt") or 0
+                    due = any(fetched < (row.get(key) or 0) <= time.time() for key in ("reset5", "reset7"))
+                    last = deadline - self.POLL_MIN_SECONDS
+                    if not due and (not opened or now - last < self.OPEN_MIN_SECONDS):
+                        continue
+                self.next_read[ident] = now + self.POLL_MIN_SECONDS
                 self.pending[ident] = self.pool.submit(self._read_quota, ident)
             jobs.append(self.pending[ident])
         return jobs
@@ -244,10 +270,12 @@ class AccountService:
             if self.closed:
                 raise AccountError("busy")
             if action == "pollQuota":
-                if set(request) != {"action", "scope"} or request["scope"] not in ("all", "active"):
+                opened = request.get("opened", False)
+                if (set(request) - {"action", "scope", "opened"} or type(opened) is not bool
+                        or request.get("scope") not in ("all", "active")):
                     raise AccountError("invalid_request")
                 snapshot = self.store.handle({"action": "list"})
-                self._schedule(snapshot, request["scope"])
+                self._schedule(snapshot, request["scope"], opened=opened)
                 return self._status(snapshot)
             if action in ("login", "loginStatus", "cancelLogin", "refresh"):
                 if set(request) != {"action"}:
@@ -262,6 +290,8 @@ class AccountService:
                     return snapshot
             else:
                 snapshot = self.store.handle(request)
+                if action == "capture":
+                    self._new_login(snapshot)
                 if action == "remove":
                     ident = request["id"]
                     self.next_read.pop(ident, None)
