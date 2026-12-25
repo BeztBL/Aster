@@ -27,6 +27,7 @@ Aster reads the usage records already on your computer. **You can open the dashb
 - **See six sources in one place.** Aster reads local logs from Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness. Import an xAI billing CSV for the sixth source.
 - **Compare plans.** Enter your monthly fee to compare it with the estimated API cost of that month’s usage. Adjust a single month if your plan changed.
 - **Manage Codex accounts.** Check remaining quotas and switch between subscriptions and custom API endpoints. Filtering past usage leaves your active account unchanged.
+- **Check quota freshness.** Opening the dashboard checks the active subscription. The account list checks each subscription’s five-hour and weekly limits independently. Failed reads are marked and expired percentages are hidden. Custom API profiles are excluded.
 - **Investigate a spike.** Pick a time range, then narrow the view by model, conversation or Codex account. Usage records stay on your device.
 
 <p align="center">
@@ -40,18 +41,18 @@ Aster reads the usage records already on your computer. **You can open the dashb
 
 ## Download Aster
 
-| Platform | Download v1.9.0 | Run after extracting |
+| Platform | Latest release | Run after extracting |
 | --- | --- | --- |
-| macOS 14+ · Intel and Apple Silicon | [Aster Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
-| Windows 10 / 11 | [Aster for Windows](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
-| Linux · x86_64 and ARM64 | [Aster for Linux](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
-| macOS 13+ · Dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+| macOS 14+ · Intel and Apple Silicon | [Aster Universal](https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 / 11 | [Aster for Windows](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux · x86_64 and ARM64 | [Aster for Linux](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ · Dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
 On macOS 14 or later, choose **Aster** for account switching. Both Mac builds are locally signed and have not been notarized by Apple. Quit any previous version before upgrading. Your existing AI Usage Hub ledger is reused.
 
 The dashboard requires Python 3.9+. For Windows and Linux, use Python 3.11+ or install `tomli` on 3.9–3.10 to edit existing Codex settings. Browser sign-in and quota refresh require an available Codex CLI.
 
-[Installation and troubleshooting](https://github.com/BeztBL/Aster/blob/main/docs/installation.md) · [SHA-256 checksums](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt) · [Release notes](https://github.com/BeztBL/Aster/releases/tag/v1.9.0)
+[Installation and troubleshooting](https://github.com/BeztBL/Aster/blob/main/docs/installation.md) · [SHA-256 checksums](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt) · [Release notes](https://github.com/BeztBL/Aster/releases/latest)
 
 ## Your first comparison
 

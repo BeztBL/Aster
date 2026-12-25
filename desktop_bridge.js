@@ -25,10 +25,27 @@
     if (!response.ok) throw new Error(await response.text());
     return response;
   }
-  let accountRead = 0;
+  let accountRead = 0, pendingRead;
+  let pickerOpen = false, managerList = false;
+  function pollQuota() {
+    clearTimeout(pendingRead);
+    if (stopped || document.hidden || !window.ASTER_ACCOUNTS) return;
+    // The server returns the current values immediately. Subsequent list reads
+    // only observe the per-profile jobs, without issuing additional CLI calls.
+    accounts({action:'pollQuota', scope:pickerOpen || managerList ? 'all' : 'active'})
+      .catch(() => status(t('账号读取失败','Cannot load accounts'), true));
+  }
+  function followQuota() {
+    clearTimeout(pendingRead);
+    if (stopped || document.hidden) return;
+    pendingRead = setTimeout(() => {
+      if (!document.hidden && !stopped) accounts({action:'list'}).catch(() => {});
+    }, 800);
+  }
   async function accounts(input) {
     if (!token || stopped || !window.ASTER_ACCOUNTS) throw new Error('invalid_request');
     const serial = ++accountRead;
+    if (input.action === 'refresh') followQuota();
     const response = await fetch('/api/accounts', {
       method: 'POST', redirect: 'error', cache: 'no-store', credentials: 'omit',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -38,11 +55,14 @@
     const result = await response.json();
     // Only use the public list for the picker. Review and form data stay
     // in the dialog that requested them, never in storage or a broadcast.
-    if (!stopped && (serial === accountRead || input.action !== 'list')) {
+    if (!stopped && (serial === accountRead || !['list','pollQuota'].includes(input.action))) {
       window.updateAccounts?.({accounts: result.accounts, busy: result.busy});
+      if (managerList) window.AsterDesktopAccounts.updateQuotas(result.accounts);
+      if (result.accounts.some(a => a.refreshing)) followQuota();
     }
     if (['capture','save','rename','remove','switch','refresh'].includes(input.action) || result.login === 'complete') {
       channel?.postMessage('refresh');
+      if (input.action !== 'refresh') pollQuota();
       run(refresh);
     }
     return result;
@@ -58,10 +78,6 @@
     const response = await request(path + (force ? '?sync=1' : ''), 'POST');
     display(await response.json());
     status('');
-    if (window.ASTER_ACCOUNTS) {
-      try { await accounts({action:'list'}); }
-      catch (e) { if (e.message !== 'busy') status(t('账号读取失败','Cannot load accounts'), true); }
-    }
   }
   function error(err) {
     status(err.message || String(err), true);
@@ -87,6 +103,7 @@
   function exit() {
     stopped = true;
     clearInterval(timer);
+    clearTimeout(pendingRead);
     channel?.close();
     sessionStorage.removeItem('usageHubKey');
     document.body.textContent = t('Aster 已退出。', 'Aster has exited.');
@@ -134,6 +151,12 @@
   }
   function post(action, value) {
     if (!token || stopped) return;
+    if (action === 'accountPicker' || action === 'accountManagerList') {
+      if (action === 'accountPicker') pickerOpen = value === true;
+      else managerList = value === true;
+      if (value) pollQuota();
+      return;
+    }
     if (action === 'accountManage') return window.AsterDesktopAccounts.manage();
     if (action === 'accountSwitch') return window.AsterDesktopAccounts.switchTo(value);
     if (action === 'accountRefresh') return window.AsterDesktopAccounts.refresh();
@@ -181,12 +204,20 @@
       channel = new BroadcastChannel('auh-desktop');
       channel.onmessage = event => {
         if (event.data === 'quit') exit();
-        if (event.data === 'refresh') run(refresh);
+        if (event.data === 'refresh') {
+          if (document.hidden) accounts({action:'list'}).catch(() => {});
+          else pollQuota();
+          run(refresh);
+        }
       };
     }
-    const poll = () => { if (!busy && !document.hidden) run(refresh); };
+    const poll = () => {
+      pollQuota();
+      if (!busy && !document.hidden) run(refresh);
+    };
     timer = setInterval(poll, 30000);
     document.addEventListener('visibilitychange', poll);
+    pollQuota();
     run(refresh);
   }
   window.AUHDesktop = { start, post, accounts, privacy: () => current?.privacyMode !== false };

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -73,6 +74,91 @@ class AccountServiceTests(unittest.TestCase):
             self.assertIn(b'synthetic-refreshed', self.service.store.profile_auth(account['id']))
             self.assertFalse(self.home.exists())
 
+    def _poll(self, scope="active"):
+        return self.service.handle(dict(action="pollQuota", scope=scope))["accounts"]
+
+    def _settled(self):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            rows = self.service.handle(dict(action="list"))["accounts"]
+            if not any(a.get("refreshing") for a in rows):
+                return rows
+            time.sleep(0.01)
+        self.fail("quota job did not finish")
+
+    def test_visible_account_then_all_dedup_and_stale_failure(self):
+        self.home.mkdir()
+        (self.home / "auth.json").write_bytes(LOGIN)
+        self.service.handle(dict(action="capture"))
+        self.service.store.import_login(LOGIN.replace(b"demo-account", b"second"))
+        self.service.handle(dict(action="save", baseURL="https://test.invalid", key="not-real"))
+        limits = dict(primary=dict(windowDurationMins=300, usedPercent=40))
+        with patch.object(codex, 'codex_executable', return_value='mock'), \
+             patch.object(codex, '_quota', side_effect=lambda _, auth: (limits, auth)) as quota:
+            first = self._poll()
+            self.assertEqual([a.get("refreshing", False) for a in first], [True, False, False])
+            self.assertEqual(self._settled()[0]["five"], 60)
+            self.assertEqual(quota.call_count, 1)
+            self._poll("all")
+            self._poll("all")
+            rows = self._settled()
+            self.assertEqual(quota.call_count, 2)
+            self.assertFalse(rows[1]["stale"])
+            self.assertNotIn("fetchedAt", rows[2])
+            when = rows[1]["fetchedAt"]
+            quota.side_effect = OSError("unavailable")
+            self.service.next_read.clear()
+            self._poll("all")
+            self._poll("active")
+            rows = self._settled()
+            self.assertEqual(quota.call_count, 4)
+            self.assertTrue(rows[1]["stale"] and rows[1]["failed"])
+            self.assertEqual(rows[1]["fetchedAt"], when)
+            self.assertEqual(rows[1]["five"], 60)
+            self.assertFalse(self._poll("all")[1]["refreshing"])
+            self.assertEqual(quota.call_count, 4)
+            quota.side_effect = lambda _, auth: (limits, auth)
+            self.service.next_read.clear()
+            self._poll("all")
+            renewed = self._settled()
+            self.assertFalse(any(row.get("failed") or row.get("stale") for row in renewed))
+            self.assertEqual(quota.call_count, 6)
+
+    def test_slow_read_does_not_block_switch_or_restore_removed_account(self):
+        one = self.service.store.import_login(LOGIN)["accounts"][0]["id"]
+        two = self.service.store.import_login(LOGIN.replace(b"demo-account", b"second"))["accounts"][1]["id"]
+        started, finish = threading.Event(), threading.Event()
+
+        def reader(_, auth):
+            if auth == LOGIN:
+                started.set()
+                if not finish.wait(timeout=5):
+                    raise OSError("timeout")
+            return dict(primary=dict(windowDurationMins=300, usedPercent=5)), auth
+
+        with patch.object(codex, 'codex_executable', return_value='mock'), \
+             patch.object(codex, '_quota', side_effect=reader) as quota:
+            try:
+                self._poll("all")
+                self.assertTrue(started.wait(timeout=2))
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    result = self.service.handle(dict(action="list"))["accounts"]
+                    if not result[1]["refreshing"]:
+                        break
+                    time.sleep(0.005)
+                self.assertTrue(result[0]["refreshing"])
+                self.assertEqual(result[1]["five"], 95)
+                token = self.service.handle(dict(action="review", id=two))["review"]["confirmation"]
+                self.service.handle(dict(action="switch", id=two, confirmation=token))
+                self.service.handle(dict(action="remove", id=one))
+            finally:
+                finish.set()
+            rows = self._settled()
+            self.assertEqual([a["id"] for a in rows], [two])
+            self.assertEqual(quota.call_count, 2)
+            self.assertNotIn(one.encode(), self.service.store.usage.read_bytes())
+
     def test_cancel_and_shutdown(self):
         def fake(binary, home, login):
             return subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], cwd=home)
@@ -92,7 +178,8 @@ class AccountServiceTests(unittest.TestCase):
         with patch.dict(os.environ, CODEX_CLI_PATH='relative/program'):
             with self.assertRaisesRegex(AccountError, 'cli_missing'):
                 self.service.handle(dict(action='login'))
-            for request in (None, {'action': 'login', 'executable': 'untrusted'}, {'action': 'run'}):
+            for request in (None, {'action': 'login', 'executable': 'untrusted'}, {'action': 'run'},
+                            {'action':'pollQuota','scope':'unsupported'}, {'action':'pollQuota'}):
                 with self.assertRaisesRegex(AccountError, 'invalid_request'):
                     self.service.handle(request)
 

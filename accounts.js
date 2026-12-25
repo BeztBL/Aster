@@ -30,27 +30,69 @@
     if (!masked && typeof a.label === 'string' && a.label.trim()) return a.label;
     return (a.kind === 'api' ? 'API' : t('账号','Account')) + ' ' + (accounts.indexOf(a) + 1);
   }
-  function resetTime(epoch) {
+  const expired = epoch => Number.isFinite(epoch) && epoch > 0 && epoch * 1000 <= Date.now();
+  function timeLabel(epoch, seconds = false) {
     if (!Number.isFinite(epoch) || epoch <= 0) return '';
     const date = new Date(epoch * 1000);
     if (!Number.isFinite(+date)) return '';
-    if (+date <= Date.now()) return t('待刷新','Refresh due');
-    const hhmm = [date.getHours(),date.getMinutes()].map(n => String(n).padStart(2,'0')).join(':');
-    const day = date.toDateString() === new Date().toDateString() ? '' : `${date.getMonth()+1}/${date.getDate()} `;
-    return t(`${day}${hhmm} 重置`,`Resets ${day}${hhmm}`);
+    const today = date.toDateString() === new Date().toDateString();
+    const parts = [date.getHours(),date.getMinutes()];
+    if (seconds && today) parts.push(date.getSeconds());
+    const day = today ? '' : `${date.getMonth()+1}/${date.getDate()} `;
+    return day + parts.map(n => String(n).padStart(2,'0')).join(':');
   }
-  function quota(period,raw,reset) {
-    const n = percent(raw);
-    return `<span class="as-quota ${n !== null && n <= 10 ? 'as-low' : ''}">
-      <span>${period}<b>${n === null ? '—' : n + '%'}</b></span>
-      <i><i style="width:${n ?? 0}%"></i></i>
-      ${reset ? `<small>${resetTime(reset)}</small>` : ''}
+  // Each window expires independently. Never infer 0% or 100% at rollover.
+  function reading(a) {
+    return {...a, five: expired(a.reset5) ? null : percent(a.five),
+      week: expired(a.reset7) ? null : percent(a.week)};
+  }
+  function freshness(a, detail) {
+    if (a.kind === 'api') return t('不支持自动读取额度',
+      detail ? 'Automatic quota reporting unavailable' : 'API quota unavailable');
+    const when = timeLabel(a.fetchedAt,true);
+    let state;
+    if (a.refreshing) state = t('刷新中','Updating');
+    else if (a.failed) state = t('刷新失败','Failed');
+    else if ((showFiveHour && expired(a.reset5)) || expired(a.reset7)) state = t('待刷新','Refresh due');
+    else if (!when && a.five === null && a.week === null) state = t('暂无额度数据','No quota data');
+    else if (a.stale || !when) state = t('缓存','Cached');
+    else state = t('已更新','Updated');
+    if (detail && when && (a.refreshing || a.failed))
+      return t(`${state} · 上次更新 ${when}`,`${state} · Last updated ${when}`);
+    return when ? `${state} · ${when}` : state;
+  }
+  function meters(a, detail = false) {
+    if (a.kind === 'api') return '';
+    const meter = period => `<span class="as-quota">
+      <span>${period}<b></b></span><i><i></i></i>${detail ? '<small></small>' : ''}
     </span>`;
+    return `<span class="as-quotas${showFiveHour ? '' : ' as-week-only'}">${showFiveHour ? meter('5h') : ''}${meter('7d')}</span>`;
   }
-  function quotas(a,detail = false) {
-    if (a.kind === 'api' && percent(a.five) === null && percent(a.week) === null) return '';
-    const five = showFiveHour ? quota('5h',a.five,detail && a.reset5) : '';
-    return `<span class="as-quotas${showFiveHour ? '' : ' as-week-only'}">${five}${quota('7d',a.week,detail && a.reset7)}</span>`;
+  function updateReading(element, account, detail) {
+    const a = reading(account);
+    const status = element.querySelector('.as-fresh');
+    const text = freshness(a,detail);
+    status.textContent = text;
+    const resetDue = (showFiveHour && expired(a.reset5)) || expired(a.reset7);
+    status.classList.toggle('as-cached',a.kind !== 'api' && !!(a.failed || a.stale || resetDue));
+    status.classList.toggle('as-refreshing',!!a.refreshing);
+    const stats = [];
+    element.querySelectorAll('.as-quota').forEach((meter,index) => {
+      const five = showFiveHour && index === 0;
+      const amount = five ? a.five : a.week;
+      const epoch = five ? a.reset5 : a.reset7;
+      meter.classList.toggle('as-low',amount !== null && amount <= 10);
+      meter.querySelector('b').textContent = amount === null ? '—' : amount + '%';
+      meter.querySelector('i i').style.width = `${amount ?? 0}%`;
+      if (detail) {
+        const when = timeLabel(epoch);
+        meter.querySelector('small').textContent = expired(epoch) ? t('待刷新','Refresh due') :
+          when ? t(`${when} 重置`,`Resets ${when}`) : '';
+      } else if (amount !== null) {
+        stats.push(`${five ? '5h' : '7d'} ${t('剩余','left')} ${amount}%`);
+      }
+    });
+    if (!detail) describeTrigger([...stats,text]);
   }
 
   const trigger = document.createElement('button');
@@ -73,21 +115,23 @@
   const find = id => dialog.querySelector('#' + id);
   const list = find('asList');
 
+  function describeTrigger(stats) {
+    trigger.title = [t('切换 Codex 账号','Switch Codex account'),
+      trigger.querySelector('.as-name').textContent, ...stats].join(' · ');
+    trigger.setAttribute('aria-label',trigger.title);
+  }
   function drawTrigger() {
     const a = accounts.find(item => item.active);
     const name = a ? label(a) : !ready ? t('读取中…','Loading…') : t('选择账号','Choose account');
     const switchLabel = t('切换','Switch');
     trigger.innerHTML = `<span class="as-ident"><span class="as-caption"><i class="${a ? 'as-online' : ''}"></i>Codex${a?.kind === 'api' ? ' · API' : ''}</span>
-      <span class="as-name">${esc(name)}</span></span>
-      ${a ? quotas(a) : ''}<span class="as-swap">${icon('swap')}<span>${switchLabel}</span></span>`;
-    const stats = a ? [['5h',showFiveHour ? percent(a.five) : null],['7d',percent(a.week)]].filter(([,n])=>n !== null)
-      .map(([period,n]) => `${period} ${t('剩余','left')} ${n}%`) : [];
-    trigger.title = [t('切换 Codex 账号','Switch Codex account'),name,...stats].join(' · ');
-    trigger.setAttribute('aria-label',trigger.title);
+      <span class="as-name">${esc(name)}</span>${a ? '<span class="as-fresh"></span>' : ''}</span>
+      ${a ? meters(a) : ''}<span class="as-swap">${icon('swap')}<span>${switchLabel}</span></span>`;
+    if (!a) describeTrigger([]);
   }
   function drawDialog() {
     const focus = document.activeElement;
-    const focusIndex = focus?.dataset?.choose;
+    const focusId = focus?.profileId;
     const oldTop = list.scrollTop;
     find('asTitle').textContent = t('切换 Codex 账号','Switch Codex account');
     find('asHint').textContent = window.AUHDesktop
@@ -99,7 +143,7 @@
     for (const id of ['asRefresh','asClose']) find(id).setAttribute('aria-label',find(id).title);
     find('asStatus').textContent = busy ? t('正在处理…','Working…') :
       t(`共 ${accounts.length} 个账号`,`${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`);
-    find('asRefresh').disabled = busy;
+    find('asRefresh').disabled = busy || !accounts.some(a => a.kind !== 'api');
     find('asManage').disabled = busy;
     list.innerHTML = accounts.map((a,index) => {
       const name = esc(label(a));
@@ -109,36 +153,76 @@
       return `<div class="as-item ${a.active ? 'as-active' : ''}">
         <div class="as-label"><span class="as-avatar">${icon(a.kind === 'api' ? 'api' : 'user')}</span>
           <span class="as-name" title="${name}">${name}</span><span class="as-type" title="${type(a)}">${plan}</span>${action}</div>
-        ${quotas(a,true)}</div>`;
+        ${meters(a,true)}<div class="as-fresh"></div></div>`;
     }).join('') || `<div class="as-empty">${ready ? t('在「管理账号」中添加账号或 API 配置。','Open Manage accounts to add an account or API profile.') : t('正在读取账号…','Loading accounts…')}</div>`;
+    list.querySelectorAll('[data-choose]').forEach(button => {
+      button.profileId = accounts[Number(button.dataset.choose)].id;
+    });
     list.scrollTop = oldTop;
-    if (focusIndex !== undefined) (list.querySelector(`[data-choose="${focusIndex}"]:enabled`) || find('asClose')).focus({preventScroll:true});
+    if (focusId) {
+      const next = Array.from(list.querySelectorAll('[data-choose]:enabled')).find(button => button.profileId === focusId);
+      (next || find('asClose')).focus({preventScroll:true});
+    }
+  }
+
+  let previousLayout, expiryTimer;
+  function updateReadings() {
+    const now = Date.now();
+    const active = accounts.find(a => a.active);
+    if (active) updateReading(trigger,active,false);
+    if (dialog.open) list.querySelectorAll('.as-item').forEach((row,index) => updateReading(row,accounts[index],true));
+    // Hide an expired percentage even when the next request is slow or offline.
+    clearTimeout(expiryTimer);
+    let next = Infinity;
+    for (const a of accounts) {
+      if (a.kind === 'api') continue;
+      for (const epoch of [a.reset5,a.reset7]) {
+        if (Number.isFinite(epoch) && epoch * 1000 > now) next = Math.min(next,epoch * 1000);
+      }
+    }
+    if (Number.isFinite(next)) expiryTimer = setTimeout(() => {
+      updateReadings();
+      window.refreshAsterQuota?.();
+    }, Math.min(next - now + 1, 2147483647));
   }
   function redraw() {
-    drawTrigger();
-    if (dialog.open) drawDialog();
+    // Keep buttons, focus and scroll position intact as individual accounts arrive.
+    const layout = JSON.stringify([document.documentElement.lang,ready,busy,masked,showFiveHour,
+      accounts.map(a => [a.id,a.kind,a.active,label(a),masked ? '' : a.plan])]);
+    if (previousLayout !== layout) {
+      previousLayout = layout;
+      drawTrigger();
+      if (dialog.open) drawDialog();
+    }
+    updateReadings();
   }
   trigger.onclick = () => {
     drawDialog();
     dialog.showModal();
+    updateReadings();
     list.scrollTop = 0;
     trigger.setAttribute('aria-expanded','true');
+    post('accountPicker',true);
   };
-  dialog.onclose = () => {
+  function closePicker() {
+    if (dialog.open) dialog.close();
+    if (trigger.getAttribute('aria-expanded') !== 'true') return;
     trigger.setAttribute('aria-expanded','false');
     list.replaceChildren();
     trigger.focus({preventScroll:true});
-  };
-  dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
-  find('asClose').onclick = () => dialog.close();
+    post('accountPicker',false);
+  }
+  dialog.onclose = () => { if (!dialog.open) closePicker(); };
+  dialog.onclick = e => { if (e.target === dialog) closePicker(); };
+  find('asClose').onclick = closePicker;
   find('asRefresh').onclick = () => post('accountRefresh');
-  find('asManage').onclick = () => { dialog.close(); post('accountManage'); };
+  find('asManage').onclick = () => { closePicker(); post('accountManage'); };
   list.onclick = event => {
     const button = event.target.closest('[data-choose]');
     if (!button || busy) return;
-    const target = accounts[Number(button.dataset.choose)];
+    const target = accounts.find(a => a.id === button.profileId);
     if (!target || target.active || !target.id) return;
-    dialog.close();
+    closePicker();
     post('accountSwitch',target.id);
   };
   window.updateAccounts = snapshot => {
@@ -147,8 +231,14 @@
     busy = !!snapshot?.busy;
     showFiveHour = snapshot?.showFiveHour !== false;
     redraw();
+    window.refreshAsterQuota?.();
   };
   window.AsterControls = {
+    quotaFor(key) {
+      if (!key || typeof key !== 'string') return undefined;
+      const matches = accounts.filter(a => a.usageKey === key && a.kind !== 'api');
+      return matches.length === 1 ? reading(matches[0]) : undefined;
+    },
     attach(anchor) {
       if (anchor && anchor.nextElementSibling !== trigger) anchor.after(trigger);
       if (!dialog.isConnected) document.body.append(dialog);

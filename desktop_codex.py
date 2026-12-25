@@ -3,13 +3,14 @@
 No shell commands, web-provided executable paths or CLI output cross the bridge.
 The saved account store is only accessed under the server's account lock.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 
 from desktop_accounts import AccountError, DesktopAccounts
 
@@ -101,7 +102,7 @@ def _quota(executable, auth):
             timeout.start()
             try:
                 _write(process, {"id": 1, "method": "initialize", "params": {
-                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.0"}}})
+                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.1"}}})
                 _result(process, 1)
                 _write(process, {"method": "initialized"})
                 _write(process, {"id": 2, "method": "account/rateLimits/read"})
@@ -116,18 +117,24 @@ def _quota(executable, auth):
 
 
 class AccountService:
-    """One instance per dashboard server. Only explicit requests run Codex."""
+    """Share one bounded quota reader across all local dashboard windows."""
 
     def __init__(self, data_dir, codex_home):
         self.store = DesktopAccounts(data_dir, codex_home)
         self.lock = threading.RLock()
         self.login = None
         self.closed = False
+        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aster-quota")
+        self.pending = {}
+        self.next_read = {}
+        self.failures = {}
 
     def close(self):
         with self.lock:
             self.closed = True
             self._cancel()
+        # A pending worker may need the lock to discard its result during shutdown.
+        self.pool.shutdown(wait=False, cancel_futures=True)
 
     def _cancel(self, expected=None):
         with self.lock:
@@ -172,49 +179,100 @@ class AccountService:
         finally:
             self._cancel()
 
-    def _refresh(self):
-        snapshot = self.store.handle({"action": "list"})
-        ids = [a["id"] for a in snapshot["accounts"] if a["kind"] == "account"]
-        if not ids:
-            return snapshot
-        binary = codex_executable()
-        updated = 0
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            tasks = []
-            for ident in ids:
-                try:
-                    auth = self.store.profile_auth(ident)
-                except (AccountError, OSError):
+    def _read_quota(self, ident):
+        # Only the short reads and writes need the profile lock. A slow or
+        # unreachable account must not hold up another account or a switch.
+        success = False
+        try:
+            with self.lock:
+                if self.closed:
+                    return False
+                previous = self.store.profile_auth(ident)
+            limits, auth = _quota(codex_executable(), previous)
+            with self.lock:
+                if self.closed or self.store.profile_auth(ident) != previous:
+                    return False
+                if previous != auth:
+                    self.store.refresh_auth(ident, previous, auth)
+                self.store.update_quota(ident, limits)
+                success = True
+        except (AccountError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            pass
+        finally:
+            with self.lock:
+                self.pending.pop(ident, None)
+                if success:
+                    self.failures.pop(ident, None)
+                elif ident in self.next_read and not self.closed:
+                    count = min(self.failures.get(ident, 0) + 1, 3)
+                    self.failures[ident] = count
+                    self.next_read[ident] = time.monotonic() + 25 * 2 ** (count - 1)
+        return success
+
+    def _schedule(self, snapshot, scope, manual=False):
+        now = time.monotonic()
+        jobs = []
+        for row in sorted(snapshot["accounts"], key=lambda a: not a["active"]):
+            if row["kind"] != "account" or (scope == "active" and not row["active"]):
+                continue
+            ident = row["id"]
+            if ident not in self.pending:
+                if not manual and now < self.next_read.get(ident, 0):
                     continue
-                tasks.append((ident, auth, pool.submit(_quota, binary, auth)))
-            for ident, previous, task in tasks:
-                try:
-                    limits, auth = task.result()
-                    if previous != auth:
-                        self.store.refresh_auth(ident, previous, auth)
-                    self.store.update_quota(ident, limits)
-                    updated += 1
-                except (AccountError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-                    continue
-        if not updated:
-            raise AccountError("quota_unavailable")
-        return dict(self.store.handle({"action": "list"}), refreshFailed=len(ids) - updated)
+                # The UI polls every 30s. Leave room for timer drift and
+                # coalesce poll requests from the picker and explorer.
+                self.next_read[ident] = now + 25
+                self.pending[ident] = self.pool.submit(self._read_quota, ident)
+            jobs.append(self.pending[ident])
+        return jobs
+
+    def _status(self, snapshot):
+        for row in snapshot["accounts"]:
+            if row["kind"] != "account":
+                continue
+            ident = row["id"]
+            row["refreshing"] = ident in self.pending
+            row["failed"] = ident in self.failures
+            row["stale"] = row["stale"] or row["failed"]
+        return snapshot
 
     def handle(self, request):
         if not isinstance(request, dict) or not isinstance(request.get("action"), str):
             raise AccountError("invalid_request")
-        # A save triggers near-simultaneous list refreshes in both windows.
-        # Wait for brief writes, but stay responsive during slow quota reads.
-        if not self.lock.acquire(timeout=1):
-            raise AccountError("busy")
-        try:
+        action = request["action"]
+        with self.lock:
             if self.closed:
                 raise AccountError("busy")
-            action = request["action"]
+            if action == "pollQuota":
+                if set(request) != {"action", "scope"} or request["scope"] not in ("all", "active"):
+                    raise AccountError("invalid_request")
+                snapshot = self.store.handle({"action": "list"})
+                self._schedule(snapshot, request["scope"])
+                return self._status(snapshot)
             if action in ("login", "loginStatus", "cancelLogin", "refresh"):
                 if set(request) != {"action"}:
                     raise AccountError("invalid_request")
-                return self._refresh() if action == "refresh" else self._login(action)
-            return self.store.handle(request)
-        finally:
-            self.lock.release()
+                if action != "refresh":
+                    return self._status(self._login(action))
+                snapshot = self.store.handle({"action": "list"})
+                if any(a["kind"] == "account" and a["id"] not in self.pending for a in snapshot["accounts"]):
+                    codex_executable()  # Preserve the helpful CLI installation error for manual refreshes.
+                jobs = self._schedule(snapshot, "all", manual=True)
+                if not jobs:
+                    return snapshot
+            else:
+                snapshot = self.store.handle(request)
+                if action == "remove":
+                    ident = request["id"]
+                    self.next_read.pop(ident, None)
+                    self.failures.pop(ident, None)
+                return self._status(snapshot)
+        # Manual refresh keeps its synchronous result for existing callers.
+        # Concurrent list reads can still observe each profile as it finishes.
+        done, _ = wait(jobs, timeout=24)
+        updated = sum(job.result() for job in done if not job.cancelled())
+        if not updated:
+            raise AccountError("quota_unavailable")
+        with self.lock:
+            snapshot = self._status(self.store.handle({"action": "list"}))
+            return dict(snapshot, refreshFailed=len(jobs) - updated)

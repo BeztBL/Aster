@@ -104,6 +104,8 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 @property (copy, nonatomic) NSDictionary *accountSnapshot;
 @property (copy, nonatomic) NSString *activeProfile;
 @property (assign, nonatomic) BOOL accountPushScheduled;
+@property (assign, nonatomic) BOOL compactAccountPicker;
+@property (assign, nonatomic) BOOL explorerAccountPicker;
 #endif
 @end
 
@@ -285,7 +287,19 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 }
 #endif
 
+#if ASTER_ACCOUNTS
+- (void)pollAccountQuotasOnOpen:(BOOL)opened {
+    BOOL compact = [self isDashboardVisible];
+    BOOL explorer = self.explorerWindow.isVisible && !self.explorerWindow.isMiniaturized;
+    BOOL picker = (compact && self.compactAccountPicker) || (explorer && self.explorerAccountPicker);
+    [self.accounts pollQuotasVisible:compact || explorer picker:picker opened:opened];
+}
+#endif
+
 - (void)timerTick {
+#if ASTER_ACCOUNTS
+    [self pollAccountQuotasOnOpen:NO];
+#endif
     [self refreshDataWithSync:NO];
 }
 
@@ -352,6 +366,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     if (!self.popover.isShown && button.window) {
         [self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
     }
+#if ASTER_ACCOUNTS
+    [self pollAccountQuotasOnOpen:YES];
+#endif
 }
 
 - (void)useCompactStatusItem {
@@ -474,6 +491,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     [self attachDashboardToView:self.fallbackWindow.contentView];
     [self resizeDashboard];
     [self.fallbackWindow makeKeyAndOrderFront:nil];
+#if ASTER_ACCOUNTS
+    [self pollAccountQuotasOnOpen:YES];
+#endif
     [NSApp activateIgnoringOtherApps:YES];
 }
 
@@ -543,6 +563,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [window makeFirstResponder:self.explorerWebView];
+#if ASTER_ACCOUNTS
+    [self pollAccountQuotasOnOpen:YES];
+#endif
     [self pushToView:self.explorerWebView];
     if (self.engineInFlight && !self.engineIncludesExplorer) self.pendingRefresh = YES;
     [self refreshDataWithSync:NO];
@@ -557,6 +580,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
     if (notification.object != self.explorerWindow || self.pendingSelection) return;
+#if ASTER_ACCOUNTS
+    [self pollAccountQuotasOnOpen:YES];
+#endif
     if (self.engineInFlight && !self.engineIncludesExplorer) self.pendingRefresh = YES;
     [self refreshDataWithSync:NO];
 }
@@ -566,6 +592,8 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     else if (webView == self.explorerWebView) self.explorerLoaded = YES;
     else return;
 #if ASTER_ACCOUNTS
+    if (webView == self.webView) self.compactAccountPicker = NO;
+    else self.explorerAccountPicker = NO;
     [self publishAccountsToView:webView];
 #endif
     [self pushPreferencesToView:webView];
@@ -886,7 +914,13 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         NSURL *document = message.webView.URL;
         NSString *file = fromExplorer ? @"explorer.html" : @"dashboard.html";
         if (!document.isFileURL || ![document.path isEqualToString:[self.resDir stringByAppendingPathComponent:file]]) return;
-        if ([action isEqualToString:@"accountRefresh"]) {
+        if ([action isEqualToString:@"accountPicker"]) {
+            if (![body[@"value"] isKindOfClass:NSNumber.class]) return;
+            BOOL shown = [body[@"value"] boolValue];
+            if (fromExplorer) self.explorerAccountPicker = shown;
+            else self.compactAccountPicker = shown;
+            if (shown) [self pollAccountQuotasOnOpen:YES];
+        } else if ([action isEqualToString:@"accountRefresh"]) {
             [self.accounts refresh];
         } else if ([action isEqualToString:@"accountManage"] || [action isEqualToString:@"accountSwitch"]) {
             id value = body[@"value"];

@@ -2,16 +2,16 @@
 
 # Install or update Aster
 
-## Choose a v1.9.0 package
+## Choose an installer
 
 Download the archive for your system and extract it completely. The source archives on the release page require a separate build on macOS.
 
 | System | Download | Run after extracting |
 | --- | --- | --- |
-| macOS 14+ with Codex account management | [Aster Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
-| Windows 10 or 11 | [Aster for Windows](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
-| Linux (x86_64 or ARM64) | [Aster for Linux](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
-| macOS 13+ with the dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+| macOS 14+ with Codex account management | [Aster Universal](https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 or 11 | [Aster for Windows](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux (x86_64 or ARM64) | [Aster for Linux](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ with the dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
 Both Mac packages support Apple silicon and Intel. On macOS 13, choose the dashboard-only package.
 
@@ -23,7 +23,7 @@ Both Mac packages support Apple silicon and Intel. On macOS 13, choose the dashb
 
 ### Verify your download
 
-Compare the archive's SHA-256 hash with its entry in [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt). Run the matching command in your download folder, substituting the archive name if needed. If the hashes differ, stop and download a fresh copy from the [release page](https://github.com/BeztBL/Aster/releases/tag/v1.9.0).
+Compare the archive's SHA-256 hash with its entry in [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt). Run the matching command in your download folder, substituting the archive name if needed. If the hashes differ, stop and download a fresh copy from the [release page](https://github.com/BeztBL/Aster/releases/latest).
 
 | System | Command |
 | --- | --- |
@@ -38,6 +38,8 @@ Compare the archive's SHA-256 hash with its entry in [SHA256SUMS.txt](https://gi
 ### macOS
 
 Keep the installer and its matching `.app` together in the extracted folder. Double-click the `.command` file. It installs the app in `/Applications` and opens it in the menu bar.
+
+When upgrading Aster, the installer reloads its existing login item if it is active and points to the installed Aster executable. This prevents macOS from trying to launch the replacement with the old signature. If startup fails, the installer tries to restore the previous app. It leaves the login settings file in place.
 
 Both builds are ad hoc signed and have not been notarized by Apple. If macOS blocks launch, check the source and checksum. Leave your security settings in place. You can also build from source below.
 

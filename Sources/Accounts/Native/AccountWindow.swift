@@ -7,7 +7,6 @@ struct AccountWindow: View {
     let onSwitch: (UUID) -> Void
     enum Page: Equatable { case list, settings, form(AccountForm) }
     @ViewState var page: Page = .list
-    @ViewState private var refreshing = false
 
     private var blocked: Bool { model.isMutating || model.isAddingAccount }
 
@@ -77,16 +76,11 @@ struct AccountWindow: View {
                     .foregroundStyle(AsterStyle.muted).font(.system(size: 12))
             }
             Spacer()
-            if refreshing {
+            if !model.refreshingQuotaIDs.isEmpty {
                 ProgressView().controlSize(.small).frame(width: 30, height: 30)
             } else {
                 AsterIconButton(symbol: "arrow.clockwise", title: model.copy("刷新额度", "Refresh quotas", "Aggiorna quote")) {
-                    refreshing = true
-                    model.refreshWeeklyUsage()
-                    Task {
-                        await model.waitForWeeklyUsageRefresh()
-                        refreshing = false
-                    }
+                    model.refreshQuotas(all: true, minimumAge: 0)
                 }
             }
             AsterIconButton(symbol: "slider.horizontal.3", title: model.text("settings")) { page = .settings }
@@ -100,7 +94,7 @@ struct AccountWindow: View {
     }
 
     private var rows: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(.periodic(from: .now, by: 5)) { context in
             VStack(spacing: 10) {
                 if !model.activeIdentityConfirmed {
                     Label(model.text("active_unconfirmed"), systemImage: "person.crop.circle.badge.questionmark")

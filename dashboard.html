@@ -1186,7 +1186,7 @@
       const quota = quotaDetails(acct, t).join(' · ').replace(/<\/?b>/g, '');
       const tip = totalPending() ? codexAcctLabel(acct) : [codexAcctLabel(acct), apiValue(range.actualUSD, range.steps, range.unpricedSteps),
         fmtCompact(range.totalTokens) + ' Tokens', t.convSteps(num(range.conversationCount), num(range.steps)),
-        extra, quota && t.quota + ' · ' + quota, at && new Date(at * 1000).toLocaleString(LANG), acct.isActive && t.switchHelp].filter(Boolean).join(' · ');
+        extra, quota && quotaTitle(acct, t) + ' · ' + quota, at && new Date(at * 1000).toLocaleString(LANG), acct.isActive && t.switchHelp].filter(Boolean).join(' · ');
       return `<button type="button" class="acct-chip acct-row${selected ? ' active' : ''}" title="${escapeHtml(tip)}" data-account="${escapeHtml(acct.key)}" aria-pressed="${selected}">
         <span class="identity">${sourceIcon(acct.kind)}<span class="acct-info">${sourceName(item)}
           <span class="acct-meta">${latestTag}${switcher}<span>${lastSeen}</span></span></span></span>
@@ -1406,13 +1406,9 @@
 
   function renderCompact(t, s, scObj, scLabel, acct) {
     document.querySelector('.activity-stack').hidden = $('recentActivity').hidden && $('latestCodex').hidden;
-    const mid = $('middleCard'), quota = quotaDetails(acct, t);
-    mid.classList.toggle('quota-only', CURRENT_SCOPE !== 'xai');
+    $('middleCard').classList.toggle('quota-only', CURRENT_SCOPE !== 'xai');
     if (CURRENT_SCOPE === 'xai') renderMiddle(t, s, scObj, scLabel);
-    else {
-      mid.hidden = !quota.length;
-      mid.innerHTML = quota.length ? `<div class="acct-quota"><strong>${t.quota}</strong>${quota.map(q => `<span>${q}</span>`).join('')}</div>` : '';
-    }
+    else renderCompactQuota(acct, t);
     const strip = $('planStrip');
     const eligible = PREFS.showPayback && (!acct || (acct.kind === 'account' && !acct.unresolved));
     const plans = eligible ? AUHPrefs.plans(PREFS, DATA).filter(({key}) =>
@@ -1436,8 +1432,33 @@
       }).join('');
   }
 
+  function quotaTitle(acct, t) {
+    const row = window.AsterControls?.quotaFor(acct?.key);
+    if (!row || row.stale || row.failed) return t.quota;
+    return LANG === 'en' ? 'Quota' : '账号额度';
+  }
+
+  function renderCompactQuota(acct, t) {
+    const mid = $('middleCard'), quota = quotaDetails(acct, t);
+    mid.hidden = !quota.length;
+    mid.innerHTML = quota.length ? `<div class="acct-quota"><strong>${quotaTitle(acct, t)}</strong>${quota.map(q => `<span>${q}</span>`).join('')}</div>` : '';
+  }
+
+  // A live sample can arrive between ledger scans. Never overwrite a newer
+  // account reading with a delayed payload, or match by alias or row order.
+  if (window.AsterControls) window.refreshAsterQuota = () => {
+    if (!DATA?.scopes || CURRENT_SCOPE !== 'codex') return;
+    if (COMPACT) {
+      const selected = CURRENT_CODEX_ACCOUNT !== 'all' ? codexAcctMeta(CURRENT_CODEX_ACCOUNT) : null;
+      renderCompactQuota(selected, T());
+    }
+    renderCodexAccounts();
+  };
+
   function quotaDetails(acct, t) {
-    const q = acct?.usage;
+    const live = window.AsterControls?.quotaFor(acct?.key);
+    const q = window.AsterControls
+      ? live && {fiveHourRemaining: live.five, weeklyRemaining: live.week} : acct?.usage;
     if (!q) return [];
     return [q.fiveHourRemaining != null && t.codexQuota5h(num(q.fiveHourRemaining)),
       q.weeklyRemaining != null && t.codexQuotaWeek(num(q.weeklyRemaining))].filter(Boolean);
@@ -1482,7 +1503,7 @@
         : t.subFootLeft(Math.max(0, subUSD - monthUSD).toFixed(2), subUSD.toFixed(2));
       const quota = quotaDetails(activeAcct, t);
       const quotaHtml = quota.length
-        ? `<div class="acct-quota"><strong>${t.quota}</strong>${quota.map(part => `<span>${part}</span>`).join('')}</div>`
+        ? `<div class="acct-quota"><strong>${quotaTitle(activeAcct, t)}</strong>${quota.map(part => `<span>${part}</span>`).join('')}</div>`
         : '';
       mid.innerHTML = `<div class="ctx-top">
           <div style="min-width:0"><div class="p-title">${t.subTitle(escapeHtml(planName), subUSD.toFixed(2))}</div>

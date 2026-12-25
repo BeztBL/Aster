@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import SwiftUI
 import SwitcherCore
 import UserNotifications
@@ -88,7 +89,19 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
 
     @objc public func refresh() {
         guard changeHandler != nil, !isBusy else { return }
-        model.refreshWeeklyUsage()
+        model.refreshQuotas(all: true, minimumAge: 0)
+    }
+
+    // The host ticks every 25s. A hidden dashboard needs only the active
+    // menu-bar quota. An open picker or management window needs all profiles.
+    @objc(pollQuotasVisible:picker:opened:)
+    public func pollQuotas(visible: Bool, picker: Bool, opened: Bool) {
+        guard changeHandler != nil, !isBusy else { return }
+        let manageVisible = window?.isVisible == true && window?.isMiniaturized != true
+        let all = picker || manageVisible
+        model.refreshQuotas(all: all, minimumAge: opened ? 5 : (all || visible ? 15 : 45))
+        // Also re-evaluate expiration after sleep or a missed read.
+        publish()
     }
 
     @objc(setPrivacyMode:glass:)
@@ -126,6 +139,7 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
             return
         }
         switchPanel?.close()
+        model.refreshQuotas(all: true)
         if let window {
             window.makeKeyAndOrderFront(nil)
             return
@@ -198,11 +212,21 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
     private func publish() {
         guard let changeHandler else { return }
         let labels = AccountLabels.labels(model.accounts)
+        let now = Date()
+        // Match only unambiguous billing accounts to the dashboard's opaque
+        // usage keys (codex_attribution.public_account_key).
+        let identifiers = model.accounts.compactMap { $0.isAPIProfile ? nil : $0.accountID?.lowercased() }
+        let counts = Dictionary(grouping: identifiers, by: { $0 }).mapValues(\.count)
         let rows: [[String: Any]] = model.accounts.map { profile in
             let usage = model.usageStates[profile.id]?.displayedUsage
             let plan = model.subscriptionStates[profile.id]?.displayedSubscription?.planType
-            return [
+            let account = profile.isAPIProfile ? nil : profile.accountID?.lowercased()
+            var row: [String: Any] = [
                 "id": profile.id.uuidString,
+                "fetchedAt": Self.epoch(model.usageFetchedAt[profile.id]),
+                "refreshing": model.refreshingQuotaIDs.contains(profile.id),
+                "failed": model.usageStates[profile.id]?.refreshError != nil,
+                "stale": model.quotaIsStale(profile.id, at: now),
                 "label": labels[profile.id] ?? "Codex",
                 "kind": profile.isAPIProfile ? "api" : "account",
                 "plan": profile.isAPIProfile ? "API" : AccountLabels.plan(plan),
@@ -212,6 +236,11 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
                 "reset5": Self.epoch(usage?.fiveHourResetsAt),
                 "reset7": Self.epoch(usage?.resetsAt)
             ]
+            if let account, !account.isEmpty, counts[account] == 1 {
+                let hash = SHA256.hash(data: Data(("acct:" + account).utf8))
+                row["usageKey"] = "acct:" + hash.prefix(8).map { String(format: "%02x", $0) }.joined()
+            }
+            return row
         }
         let snapshot: [String: Any] = [
             "accounts": rows, "busy": isBusy,

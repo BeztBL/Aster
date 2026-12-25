@@ -10,21 +10,39 @@ struct AccountQuotas: View {
     var body: some View {
         let state = model.usageStates[profile.id] ?? .idle
         let usage = state.displayedUsage
-        HStack(spacing: 20) {
+        HStack(spacing: 14) {
             if showBoth || model.settings.showsFiveHourUsage {
                 meter("5h", usage?.fiveHourRemainingPercent, usage?.fiveHourResetsAt, AsterStyle.mint)
             }
             meter("7d", usage?.remainingPercent, usage?.resetsAt, AsterStyle.blue)
-            if state.refreshError != nil {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(AsterStyle.warm)
-                    .help(model.copy("额度刷新失败，显示上次记录。", "Refresh failed. Showing cached quotas.", "Aggiornamento non riuscito. Dati salvati."))
+            let fetched = model.usageFetchedAt[profile.id]
+            let stale = model.quotaIsStale(profile.id, at: now)
+            let updating = model.refreshingQuotaIDs.contains(profile.id)
+            VStack(alignment: .trailing, spacing: 2) {
+                if updating {
+                    Text(model.copy("刷新中", "Updating", "Aggiorno"))
+                } else if state.refreshError != nil {
+                    Text(model.copy("刷新失败", "Failed", "Errore"))
+                } else if stale {
+                    Text(model.copy("缓存", "Cached", "Cache"))
+                } else {
+                    Text(model.copy("已更新", "Updated", "Aggiornato"))
+                }
+                if let fetched {
+                    Text(fetched, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+                } else {
+                    Text("—")
+                }
             }
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(stale && !updating ? AsterStyle.warm : AsterStyle.muted)
+            .help(fetched?.formatted(date: .abbreviated, time: .standard) ?? model.copy("暂无额度记录", "No sample yet", "Nessun dato"))
+            .fixedSize()
         }
     }
 
     private func meter(_ period: String, _ value: Int?, _ date: Date?, _ tint: Color) -> some View {
-        let percent = value.map { min(100, max(0, $0)) }
+        let percent = date.map { $0 <= now } == true ? nil : value.map { min(100, max(0, $0)) }
         let color = (percent ?? 100) <= 10 ? AsterStyle.warm : tint
         return VStack(spacing: 6) {
             HStack(spacing: 6) {

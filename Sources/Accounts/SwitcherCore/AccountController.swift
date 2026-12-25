@@ -1,8 +1,9 @@
 import Foundation
 
-private enum UsageRefreshResult: Sendable {
-    case success(UUID, WeeklyUsage)
-    case failure(UUID, String)
+private struct QuotaObservation: Sendable {
+    let profile: AccountProfile
+    let usage: WeeklyUsage?
+    let error: String?
 }
 
 @MainActor
@@ -26,6 +27,16 @@ open class AccountController {
     public private(set) var usageStates: [UUID: UsageViewState] = [:] {
         willSet { if newValue != usageStates { prepareForMutation() } }
         didSet { if usageStates != oldValue { finishMutation() } }
+    }
+    // A failure never advances the last successful sample. A successful
+    // read still publishes its time even when both percentages are unchanged.
+    public private(set) var usageFetchedAt: [UUID: Date] = [:] {
+        willSet { if newValue != usageFetchedAt { prepareForMutation() } }
+        didSet { if usageFetchedAt != oldValue { finishMutation() } }
+    }
+    public private(set) var refreshingQuotaIDs: Set<UUID> = [] {
+        willSet { if newValue != refreshingQuotaIDs { prepareForMutation() } }
+        didSet { if refreshingQuotaIDs != oldValue { finishMutation() } }
     }
     public private(set) var subscriptionStates: [UUID: LiveSubscriptionState] = [:] {
         willSet { if newValue != subscriptionStates { prepareForMutation() } }
@@ -68,7 +79,8 @@ open class AccountController {
     private var usageTeardownTask: Task<Void, Never>?
     private var backgroundPollTask: Task<Void, Never>?
     private var backgroundPollGeneration = UUID()
-    private var backgroundUsageRefreshInterval: Duration = .seconds(300)
+    private var quotaReads: [UUID: Task<QuotaObservation?, Never>] = [:]
+    private var lastQuotaAttempt: [UUID: Date] = [:]
     private var isBackgroundUsageRefreshEnabled = false
     private var addAccountTask: Task<Void, Never>?
     private var settingsSaveTail: Task<Void, Never>?
@@ -130,25 +142,32 @@ open class AccountController {
     }
 
     public var activeRemainingPercent: Int? {
-        guard let activeAccountID else { return nil }
-        guard let usage = usageStates[activeAccountID]?.displayedUsage else { return nil }
-        return quotaReading(for: usage).percent
+        let now = Date()
+        guard let activeAccountID, !quotaIsStale(activeAccountID, at: now),
+              let usage = usageStates[activeAccountID]?.displayedUsage else { return nil }
+        guard let reading = quotaReading(for: usage) else { return nil }
+        let reset = reading.window == .fiveHour ? usage.fiveHourResetsAt : usage.resetsAt
+        return reset.map { $0 <= now } == true ? nil : reading.percent
     }
 
-    private func quotaReading(for usage: WeeklyUsage) -> (window: StatusBarUsageWindow, percent: Int) {
+    public func quotaIsStale(_ id: UUID, at now: Date) -> Bool {
+        guard let sample = usageFetchedAt[id], usageStates[id]?.refreshError == nil else { return true }
+        return now.timeIntervalSince(sample) > 90 || sample.timeIntervalSince(now) > 5
+    }
+
+    private func quotaReading(for usage: WeeklyUsage) -> (window: StatusBarUsageWindow, percent: Int)? {
         if settings.statusBarUsageWindow == .fiveHour, let percent = usage.fiveHourRemainingPercent {
             return (.fiveHour, percent)
         }
-        return (.weekly, usage.remainingPercent)
+        return usage.remainingPercent.map { (.weekly, $0) }
     }
 
     private func notifyIfLowUsage(for account: AccountProfile, previous: WeeklyUsage?) {
         guard !Task.isCancelled, account.id == activeAccountID,
               let threshold = settings.lowUsageThreshold,
               let previous, let current = usageStates[account.id]?.displayedUsage else { return }
-        let before = quotaReading(for: previous)
-        let now = quotaReading(for: current)
-        guard before.window == now.window, before.percent > threshold, now.percent <= threshold else { return }
+        guard let before = quotaReading(for: previous), let now = quotaReading(for: current),
+              before.window == now.window, before.percent > threshold, now.percent <= threshold else { return }
 
         let window = text(now.window == .fiveHour ? "five_hour" : "weekly")
         onLowUsage?(
@@ -205,6 +224,67 @@ open class AccountController {
         }
     }
 
+    /// Visible panels only request rate limits. Billing details, identity
+    /// synchronization and automatic resets keep their original schedule.
+    public func refreshQuotas(all: Bool, minimumAge: TimeInterval = 5) {
+        guard !isMutating, !isAddingAccount, usageRefreshTask == nil, hasStarted else { return }
+        let now = Date()
+        for account in accounts where !account.isAPIProfile && (all || account.id == activeAccountID) {
+            let id = account.id
+            guard quotaReads[id] == nil else { continue }
+            if minimumAge > 0, let last = lastQuotaAttempt[id] ?? usageFetchedAt[id] {
+                let age = now.timeIntervalSince(last)
+                let usage = usageStates[id]?.displayedUsage
+                let resetDue = [usage?.fiveHourResetsAt, usage?.resetsAt].compactMap { $0 }.contains {
+                    last < $0 && $0 <= now
+                }
+                if !resetDue && age >= 0 && age < minimumAge { continue }
+            }
+            _ = readQuota(account)
+        }
+    }
+
+    /// Concurrent requests for the same profile share a single CLI read. Other
+    /// profiles can finish and publish independently of a slow connection.
+    private func readQuota(_ profile: AccountProfile) -> Task<QuotaObservation?, Never> {
+        let id = profile.id
+        if let existing = quotaReads[id] { return existing }
+        lastQuotaAttempt[id] = Date()
+        let read = Task<QuotaObservation?, Never> { [weak self, store, codex] in
+            guard let self else { return nil }
+            defer {
+                self.quotaReads[id] = nil
+                self.refreshingQuotaIDs.remove(id)
+            }
+            let home = await store.profileHome(id: id)
+            let usage: WeeklyUsage
+            do {
+                try Task.checkCancellation()
+                usage = try await codex.readWeeklyUsage(profileHome: home)
+            } catch {
+                guard !Task.isCancelled, self.accounts.contains(where: { $0.id == id }) else { return nil }
+                let message = error.localizedDescription
+                self.usageStates[id] = self.usageStates[id]?.displayedUsage.map { .stale($0, message) }
+                    ?? .unavailable(message)
+                return QuotaObservation(profile: profile, usage: nil, error: message)
+            }
+            guard !Task.isCancelled, self.accounts.contains(where: { $0.id == id && $0.accountID == profile.accountID }) else { return nil }
+            let previous = self.usageStates[id]?.displayedUsage
+            let now = Date()
+            self.withBatchedUpdates {
+                self.usageFetchedAt[id] = now
+                self.usageStates[id] = .loaded(usage)
+            }
+            self.notifyIfLowUsage(for: profile, previous: previous)
+            do { try await store.cacheWeeklyUsage(usage, profileID: id, fetchedAt: now) }
+            catch { if !Task.isCancelled { self.reportError(error) } }
+            return QuotaObservation(profile: profile, usage: usage, error: nil)
+        }
+        quotaReads[id] = read
+        refreshingQuotaIDs.insert(id)
+        return read
+    }
+
     public func refreshWeeklyUsage() {
         guard !isMutating, usageRefreshTask == nil else { return }
         hasPendingResetCheck = false
@@ -222,6 +302,7 @@ open class AccountController {
 
     public func waitForWeeklyUsageRefresh() async {
         await usageRefreshTask?.value
+        for task in Array(quotaReads.values) { _ = await task.value }
         await subscriptionRefreshTask?.value
         await usageTeardownTask?.value
     }
@@ -241,7 +322,6 @@ open class AccountController {
     public func startBackgroundUsageRefresh(every interval: Duration = .seconds(300)) async {
         let generation = UUID()
         backgroundPollGeneration = generation
-        backgroundUsageRefreshInterval = interval
         isBackgroundUsageRefreshEnabled = true
         backgroundPollTask?.cancel()
         backgroundPollTask = nil
@@ -276,10 +356,13 @@ open class AccountController {
         let subscription = subscriptionRefreshTask
         let previous = usageTeardownTask
         usage?.cancel()
+        let reads = Array(quotaReads.values)
+        reads.forEach { $0.cancel() }
         usageTeardownTask = Task { [weak self, codex] in
             await previous?.value
             await subscription?.value
             await usage?.value
+            for read in reads { _ = await read.value }
             do { try await codex.stopUsageSessions() }
             catch { self?.reportError(error) }
         }
@@ -290,57 +373,17 @@ open class AccountController {
         do {
             try await syncActiveIdentity()
         } catch {
+            guard !Task.isCancelled else { return }
             reportError(error)
-            for account in accounts where !account.isAPIProfile {
-                await observeResetExpiry(profile: account, usage: nil, error: error.localizedDescription)
-            }
-            return
+            // An unreadable live login must not block independent saved profiles.
         }
         guard !Task.isCancelled else { return }
         await refreshSubscriptionSnapshots()
-        var cacheEntries: [UsageCacheEntry] = []
-        var observations: [(account: AccountProfile, usage: WeeklyUsage?, error: String?, previous: WeeklyUsage?)] = []
-        await withTaskGroup(of: UsageRefreshResult.self) { group in
-            for account in accounts where !account.isAPIProfile {
-                group.addTask { [store, codex] in
-                    do {
-                        let home = await store.profileHome(id: account.id)
-                        try Task.checkCancellation()
-                        return .success(account.id, try await codex.readWeeklyUsage(profileHome: home))
-                    } catch {
-                        return .failure(account.id, error.localizedDescription)
-                    }
-                }
-            }
-            for await result in group {
-                guard !Task.isCancelled else { continue }
-                switch result {
-                case let .success(id, usage):
-                    guard let account = accounts.first(where: { $0.id == id }) else { continue }
-                    let previous = usageStates[id]?.displayedUsage
-                    usageStates[id] = .loaded(usage)
-                    cacheEntries.append(UsageCacheEntry(profileID: id, usage: usage, fetchedAt: Date()))
-                    observations.append((account, usage, nil, previous))
-                case let .failure(id, message):
-                    guard let account = accounts.first(where: { $0.id == id }) else { continue }
-                    observations.append((account, nil, message, nil))
-                    if let cached = usageStates[id]?.displayedUsage {
-                        usageStates[id] = .stale(cached, message)
-                    } else {
-                        usageStates[id] = .unavailable(message)
-                    }
-                }
-            }
-        }
-        if !Task.isCancelled, !cacheEntries.isEmpty {
-            do { try await store.cacheWeeklyUsage(cacheEntries) }
-            catch { reportError(error) }
-        }
-        for (account, usage, message, previous) in observations where !Task.isCancelled {
-            await observeResetExpiry(profile: account, usage: usage, error: message)
-            if usage != nil {
-                notifyIfLowUsage(for: account, previous: previous)
-            }
+        guard !Task.isCancelled else { return }
+        let reads = accounts.filter { !$0.isAPIProfile }.map(readQuota)
+        for read in reads {
+            guard let result = await read.value, !Task.isCancelled else { continue }
+            await observeResetExpiry(profile: result.profile, usage: result.usage, error: result.error)
         }
         guard !Task.isCancelled, let subscriptionClient else { return }
         subscriptionRefreshTask = Task { [weak self] in
@@ -477,6 +520,7 @@ open class AccountController {
             await self.performAddAccount()
             self.isAddingAccount = false
             self.addAccountTask = nil
+            if !Task.isCancelled { self.refreshQuotas(all: true) }
         }
     }
 
@@ -728,8 +772,12 @@ open class AccountController {
                     try await store.appendResetExpiryLog([ResetExpiryEvent(timestamp: Date(), event: "reset_verified",
                         profileID: profile.id, account: profile.displayName, usage: refreshed,
                         creditID: creditID, expiresAt: expiry, idempotencyKey: key, outcome: result.outcome)])
-                    usageStates[profile.id] = .loaded(refreshed)
-                    try await store.cacheWeeklyUsage(refreshed, profileID: profile.id)
+                    let fetchedAt = Date()
+                    withBatchedUpdates {
+                        usageFetchedAt[profile.id] = fetchedAt
+                        usageStates[profile.id] = .loaded(refreshed)
+                    }
+                    try await store.cacheWeeklyUsage(refreshed, profileID: profile.id, fetchedAt: fetchedAt)
                 } catch {
                     let message = error.localizedDescription
                     try? await store.appendResetExpiryLog([ResetExpiryEvent(timestamp: Date(), event: "reset_verification_failed",
@@ -787,7 +835,10 @@ open class AccountController {
 
     private func cancelUsageRefresh() async throws {
         usageRefreshTask?.cancel()
+        let reads = Array(quotaReads.values)
+        reads.forEach { $0.cancel() }
         await cancelLiveSubscriptionRefresh()
+        for read in reads { _ = await read.value }
         await usageRefreshTask?.value
         try await codex.stopUsageSessions()
     }
@@ -801,6 +852,8 @@ open class AccountController {
         let validIDs = Set(registry.accounts.map(\.id))
         accounts = registry.accounts
         activeAccountID = registry.activeAccountID
+        usageFetchedAt = usageFetchedAt.filter { validIDs.contains($0.key) }
+        lastQuotaAttempt = lastQuotaAttempt.filter { validIDs.contains($0.key) }
         usageStates = usageStates.filter { validIDs.contains($0.key) }
         subscriptionStates = subscriptionStates.filter { validIDs.contains($0.key) }
         subscriptionSnapshots = subscriptionSnapshots.filter { validIDs.contains($0.key) }
@@ -810,6 +863,7 @@ open class AccountController {
         let validAccountIDs = Set(accounts.map(\.id))
         var updated = usageStates
         for entry in cache.entries where validAccountIDs.contains(entry.profileID) {
+            usageFetchedAt[entry.profileID] = entry.fetchedAt
             updated[entry.profileID] = .loaded(entry.usage)
         }
         usageStates = updated

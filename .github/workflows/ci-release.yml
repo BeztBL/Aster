@@ -6,6 +6,15 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS image to use if the default pool is unavailable
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -14,32 +23,49 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.13"]
         include:
-          - os: macos-15-intel
-            python-version: "3.9"
           - os: ubuntu-latest
             python-version: "3.14"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run unit test suite
         run: python -m unittest discover -s tests -v
 
   package-macos:
-    name: Build macOS Universal Package
-    runs-on: macos-15-intel
-    needs: test
+    name: Test macOS and build Universal packages
+    # One Apple Silicon host runs the full Mac suite and cross-compiles Intel.
+    runs-on: ${{ inputs.macos_runner || 'macos-26' }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.9"
+      - name: Run macOS tests with Python 3.9
+        run: python -m unittest discover -s tests -v
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Run macOS tests with Python 3.11
+        run: python -m unittest discover -s tests -v
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Run macOS tests with Python 3.13
+        run: python -m unittest discover -s tests -v
+      - name: Check macOS upgrades and rollback
+        run: python tests/macos/installer_smoke.py
       - name: Build both Universal apps and test account recovery
         run: |
           zsh build.sh
           zsh build.sh --aster --universal
           zsh tests/macos/run-account-smoke.sh
+          zsh tests/macos/run-quota-smoke.sh
           mkdir release-mac release-aster
           cp -R dist/AIUsageHub.app release-mac/
           cp -R dist/Aster.app release-aster/
@@ -48,7 +74,7 @@ jobs:
           chmod +x release-*/*.command
           (cd release-mac && ditto -c -k --keepParent . ../AIUsageHub-macOS-Universal.zip)
           (cd release-aster && ditto -c -k --keepParent . ../Aster-macOS-Universal.zip)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Aster-macOS
           if-no-files-found: error
@@ -61,8 +87,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
       - name: Build Windows and Linux archives
@@ -77,8 +103,10 @@ jobs:
           sh "$RUNNER_TEMP/Aster-Linux/install.sh" --no-launch
           test -x "$AI_USAGE_HUB_DATA_DIR/program/start"
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
-          CHROME_PATH="$(command -v google-chrome)" AUH_TEST_PROGRAM="$AI_USAGE_HUB_DATA_DIR/program" node tests/desktop_smoke.cjs
-      - uses: actions/upload-artifact@v4
+          export CHROME_PATH="$(command -v google-chrome)"
+          node tests/macos/account_controls.cjs
+          AUH_TEST_PROGRAM="$AI_USAGE_HUB_DATA_DIR/program" node tests/desktop_smoke.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Aster-Windows-Linux
           if-no-files-found: error
@@ -92,11 +120,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Aster-Windows-Linux
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
       - name: Install the ZIP and exercise the loopback dashboard
@@ -145,8 +173,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: packages
           merge-multiple: true
@@ -158,14 +186,13 @@ jobs:
           done
           tar -tzf Aster-Linux.tar.gz >/dev/null
           sha256sum *.zip *.tar.gz > SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: Aster ${{ github.ref_name }}
-          body_path: docs/releases/${{ github.ref_name }}.md
-          fail_on_unmatched_files: true
-          files: |
-            packages/Aster-macOS-Universal.zip
-            packages/AIUsageHub-macOS-Universal.zip
-            packages/Aster-Windows.zip
-            packages/Aster-Linux.tar.gz
-            packages/SHA256SUMS.txt
+      - name: Publish verified installers with their checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          test "$GITHUB_REF_NAME" = "v$version"
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          test -s "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Aster $GITHUB_REF_NAME" \
+            --notes-file "$notes" packages/{Aster-macOS-Universal.zip,AIUsageHub-macOS-Universal.zip,Aster-Windows.zip,Aster-Linux.tar.gz,SHA256SUMS.txt}

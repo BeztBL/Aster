@@ -172,16 +172,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
 }
 
 public struct WeeklyUsage: Codable, Equatable, Sendable {
-    public let remainingPercent: Int
-    public let resetsAt: Date
+    public let remainingPercent: Int?
+    public let resetsAt: Date?
     public let fiveHourRemainingPercent: Int?
     public let fiveHourResetsAt: Date?
     public let resetCreditsRemaining: Int?
     public let resetCredits: [BankedResetCredit]?
 
     public init(
-        remainingPercent: Int,
-        resetsAt: Date,
+        remainingPercent: Int?,
+        resetsAt: Date?,
         fiveHourRemainingPercent: Int? = nil,
         fiveHourResetsAt: Date? = nil,
         resetCreditsRemaining: Int? = nil,
@@ -230,8 +230,10 @@ public enum UsageViewState: Equatable, Sendable {
     }
 
     public var refreshError: String? {
-        guard case let .stale(_, message) = self else { return nil }
-        return message
+        switch self {
+        case .stale(_, let message), .unavailable(let message): return message
+        case .idle, .loaded: return nil
+        }
     }
 }
 

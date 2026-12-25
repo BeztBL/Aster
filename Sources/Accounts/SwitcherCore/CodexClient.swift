@@ -1165,10 +1165,15 @@ public struct CodexClient: AccountClient {
     }
 
     private func parseWindows(_ value: JSONValue) -> [RateLimitWindow] {
-        guard let bucket = value["rateLimitsByLimitId"]?["codex"] ?? value["rateLimits"] else {
-            return []
+        // A null Codex entry is not a usable bucket. Older clients may
+        // supply only rateLimits, which may also refer to a different model.
+        let candidates = [value["rateLimitsByLimitId"]?["codex"], value["rateLimits"]]
+        for case let .object(bucket)? in candidates {
+            if let id = bucket["limitId"]?.stringValue, !id.isEmpty, id.lowercased() != "codex" { continue }
+            let windows = [bucket["primary"], bucket["secondary"]].compactMap(parseWindow)
+            if !windows.isEmpty { return windows }
         }
-        return [bucket["primary"], bucket["secondary"]].compactMap(parseWindow)
+        return []
     }
 
     private func parseWindow(_ value: JSONValue?) -> RateLimitWindow? {

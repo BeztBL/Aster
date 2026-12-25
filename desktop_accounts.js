@@ -95,9 +95,31 @@
     if (signingIn) request({action:'cancelLogin'}).catch(() => {});
     signingIn = false;
   }
+  const quotaLabels = new Map();
+  function hideQuotas() {
+    if (quotaLabels.size) window.AUHDesktop.post?.('accountManagerList',false);
+    quotaLabels.clear();
+  }
+  function updateQuotas(accounts) {
+    for (const a of accounts) {
+      const line = quotaLabels.get(a.id);
+      if (!line) continue;
+      const remaining = (value,reset) => Number.isFinite(value) && (!reset || reset > Date.now()/1000)
+        ? Math.round(value) + '%' : '—';
+      const time = a.fetchedAt ? new Date(a.fetchedAt * 1000).toLocaleTimeString([], {
+        hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
+      }) : '';
+      const state = a.refreshing ? t('刷新中…','Updating…') :
+        a.failed ? t('刷新失败','Refresh failed') : a.stale && time ? t('上次记录','Cached') : '';
+      line.textContent = ['5h ' + remaining(a.five,a.reset5), '7d ' + remaining(a.week,a.reset7),
+        state, time].filter(Boolean).join(' · ');
+      line.classList.toggle('am-stale', Boolean(a.stale || a.failed));
+    }
+  }
   function close() {
     if (pending) return;
     revision++;
+    hideQuotas();
     stopLogin();
     clearKey();
     dialog.close();
@@ -109,6 +131,7 @@
   dialog.onkeydown = event => event.stopPropagation();
   function screen(title, back) {
     revision++;
+    hideQuotas();
     clearKey();
     const heading = node('h2',null,title);
     heading.id = 'amTitle';
@@ -179,7 +202,17 @@
         item.append(button('switch',t('切换','Switch'),() => switchTo(id), 'secondary',null,id));
       }
       body.append(item);
+      if (!api) {
+        const line = node('div','quota');
+        item.classList.add('am-with-quota');
+        item.append(line);
+        quotaLabels.set(id, line);
+      }
     });
+    if (quotaLabels.size) {
+      updateQuotas(state.accounts);
+      window.AUHDesktop.post?.('accountManagerList',true);
+    }
     if (!state.accounts.length) body.append(node('div','empty',icon('user'),
       node('strong',null,t('还未添加账号','No accounts yet')),
       t('添加 Codex 订阅账号或自定义 API。','Add a Codex subscription or custom API.')));
@@ -386,5 +419,5 @@
       delete picker.dataset.refreshing;
     }
   }
-  window.AsterDesktopAccounts = {manage,switchTo,refresh};
+  window.AsterDesktopAccounts = {manage,switchTo,refresh,updateQuotas};
 })();

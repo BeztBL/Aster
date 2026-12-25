@@ -2,16 +2,16 @@
 
 # 安装与升级 Aster
 
-## 选择 v1.9.0 安装包
+## 选择安装包
 
 按系统下载下表中的安装包，完整解压后再运行安装程序。发布页另附的源码包在 macOS 上需要自行构建。
 
 | 系统 | 下载 | 解压后运行 |
 | --- | --- | --- |
-| macOS 14+，含 Codex 账号管理 | [Aster 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
-| Windows 10 或 11 | [Aster Windows 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
-| Linux（x86_64 或 ARM64） | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
-| macOS 13+，仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+| macOS 14+，含 Codex 账号管理 | [Aster 通用版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 或 11 | [Aster Windows 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux（x86_64 或 ARM64） | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+，仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
 两个 Mac 版本都支持 Apple 芯片和 Intel 处理器。使用 macOS 13 时，请选仅含用量看板的版本。
 
@@ -23,7 +23,7 @@
 
 ### 校验下载文件
 
-在下载目录中运行对应命令，文件名按实际下载的安装包替换。将结果与 [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt) 中同名文件的 SHA-256 值比对。若不一致，请停止安装，从[发布页](https://github.com/BeztBL/Aster/releases/tag/v1.9.0)重新下载。
+在下载目录中运行对应命令，文件名按实际下载的安装包替换。将结果与 [SHA256SUMS.txt](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt) 中同名文件的 SHA-256 值比对。若不一致，请停止安装，从[发布页](https://github.com/BeztBL/Aster/releases/latest)重新下载。
 
 | 系统 | 命令 |
 | --- | --- |
@@ -38,6 +38,8 @@
 ### macOS
 
 将安装脚本和对应的 `.app` 保留在同一个解压目录中，双击 `.command` 文件。安装程序会把应用安装到 `/Applications` 并启动。打开后可从菜单栏查看用量。
+
+升级 Aster 时，如果系统已加载指向当前 Aster 的默认登录项，安装程序会重新加载它，避免 macOS 继续按旧版签名启动应用。新版启动失败时，安装程序会尝试恢复旧版。原登录项配置文件保持不变。
 
 两个版本都采用本地签名，未经 Apple 公证。如果 macOS 阻止启动，请核对下载来源和校验值，保留系统安全设置。也可以按下方说明从源码构建。
 

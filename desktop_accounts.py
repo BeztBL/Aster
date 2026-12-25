@@ -5,6 +5,7 @@ this module through handle(). Credentials are bound to their profile and API
 destination, and switch approval is bound to the reviewed files.
 """
 import base64
+from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -19,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from compat import _tomllib
+from codex_attribution import codex_account_id, public_account_key
 
 
 class AccountError(Exception):
@@ -312,6 +314,9 @@ def _restore(state, current):
 class DesktopAccounts:
     """One instance per loopback server. Never return credentials to a view."""
 
+    _periods = {300: ("five", "reset5", "fiveHourRemainingPercent", "fiveHourResetsAt"),
+                10080: ("week", "reset7", "remainingPercent", "resetsAt")}
+
     def __init__(self, data_dir: Path, codex_home: Path):
         self.base = Path(data_dir) / "Accounts"
         self.files = self.base / "accounts"
@@ -361,17 +366,54 @@ class DesktopAccounts:
         alias = _name(row.get("displayName") or "")
         return alias or "Codex " + row["id"][:6]
 
+    @staticmethod
+    def _timestamp(value):
+        if isinstance(value, str):
+            try:
+                return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+            except (ValueError, OverflowError, OSError):
+                pass
+        return None
+
     def _snapshot(self, reg):
+        # A quota update while switch confirmation is open must not change the
+        # reviewed registry. Keep volatile readings in the existing usage cache.
+        try:
+            cache = _Changes().load(self.usage, {"entries": []})
+            entries = {entry["profileID"]: entry for entry in cache["entries"]}
+        except (AccountError, OSError, TypeError, KeyError, ValueError):
+            entries = {}
+        counts = Counter(codex_account_id(row.get("accountID")) for row in reg["accounts"]
+                         if not row.get("apiProvider"))
         accounts = []
+        now = time.time()
         for row in reg["accounts"]:
             pid = row["id"]
             item = dict(id=pid, label=self._label(row), active=reg.get("activeAccountID") == pid,
                         kind="api" if row.get("apiProvider") else "account")
-            for key in ("five", "week", "reset5", "reset7"):
-                if type(row.get(key)) in (int, float):
-                    item[key] = row[key]
-            if row.get("plan") in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
-                item["plan"] = row["plan"].title()
+            if item["kind"] == "account":
+                aid = codex_account_id(row.get("accountID"))
+                if aid and counts[aid] == 1:
+                    item["usageKey"] = public_account_key("acct:" + aid)
+                entry = entries.get(pid, {})
+                usage = entry.get("usage")
+                if not isinstance(usage, dict):
+                    usage = {}
+                fetched = self._timestamp(entry.get("fetchedAt"))
+                item.update(fetchedAt=fetched, stale=fetched is None or not 0 <= now - fetched < 65)
+                for key, reset, amount, date in self._periods.values():
+                    left = usage.get(amount) if entry else row.get(key)
+                    deadline = self._timestamp(usage.get(date)) if entry else row.get(reset)
+                    if type(deadline) in (int, float):
+                        item[reset] = deadline
+                        if deadline <= now:
+                            item["stale"] = True
+                            continue
+                    if type(left) in (int, float) and 0 <= left <= 100:
+                        item[key] = left
+                plan = entry.get("planType") or row.get("plan")
+                if plan in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
+                    item["plan"] = plan.title()
             accounts.append(item)
         return dict(accounts=accounts, busy=False, canRestore=_regular(self.activation))
 
@@ -476,9 +518,12 @@ class DesktopAccounts:
     def _cache(self, tx, pid, quota=None, plan=None):
         usage = tx.load(self.usage, {"entries": []})
         usage["entries"] = [x for x in usage["entries"] if x.get("profileID") != pid]
-        plans = [x for x in tx.load(self.plans, []) if x.get("profileID") != pid]
+        saved_plans = tx.load(self.plans, [])
+        if quota and not plan:
+            plan = next((x.get("value", {}).get("planType") for x in saved_plans if x.get("profileID") == pid), None)
+        plans = [x for x in saved_plans if x.get("profileID") != pid]
         if quota:
-            usage["entries"].append(dict(profileID=pid, usage=quota, fetchedAt=_date()))
+            usage["entries"].append(dict(profileID=pid, usage=quota, fetchedAt=_date(), planType=plan))
         if plan:
             plans.append(dict(profileID=pid, value=dict(planType=plan)))
         tx.set(self.usage, _json(usage))
@@ -489,30 +534,33 @@ class DesktopAccounts:
         reg = self._load(tx)
         row = self._find(reg, id)
         _check(not row.get("apiProvider") and isinstance(limits, dict), "quota_unavailable")
-        fields = {300: ("five", "reset5", "fiveHourRemainingPercent", "fiveHourResetsAt"),
-                  10080: ("week", "reset7", "remainingPercent", "resetsAt")}
         usage = {}
-        for key, reset, _, _ in fields.values():
-            row.pop(key, None)
-            row.pop(reset, None)
+        longest_week = 0
         for name in ("primary", "secondary"):
             period = limits.get(name)
-            if not isinstance(period, dict) or period.get("windowDurationMins") not in fields:
+            if not isinstance(period, dict):
                 continue
-            key, reset, amount, date = fields[period["windowDurationMins"]]
             used = period.get("usedPercent")
-            if type(used) not in (float, int) or not 0 <= used <= 100:
+            duration = period.get("windowDurationMins") or period.get("durationMinutes")
+            if (type(used) not in (float, int) or not 0 <= used <= 100
+                    or type(duration) not in (float, int)):
                 continue
-            row[key] = usage[amount] = round(100 - used)
+            # Keep the same 6–8 day tolerance as the native weekly normalizer.
+            if 6 * 1440 <= duration <= 8 * 1440 and duration > longest_week:
+                longest_week = duration
+                duration = 10080
+            elif duration != 300:
+                continue
+            _, _, amount, date = self._periods[duration]
+            usage[amount] = int(100 - used + 0.5)
+            usage.pop(date, None)
             epoch = period.get("resetsAt")
-            if type(epoch) is int and 0 < epoch < 32503680000:
-                row[reset] = epoch
+            if type(epoch) in (int, float) and 0 < epoch < 32503680000:
                 usage[date] = _date(epoch)
         _check(usage, "quota_unavailable")
         if limits.get("planType") in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
             row["plan"] = limits["planType"]
         self._cache(tx, id, usage, row.get("plan"))
-        tx.set(self.registry, _json(reg))
         tx.commit()
 
     def _switch(self, tx, reg, pid):

@@ -38,19 +38,80 @@ async function check(browser, compact, lang) {
   assert.equal(await toggle.locator('.as-quota').count(),1);
   assert.match(await toggle.innerText(), /64%/);
   await page.evaluate(()=>window.updateAccounts(snapshot));
+  // Retain display compatibility with cached data from older app versions.
+  assert.match(await toggle.innerText(), /缓存|Cached/);
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T12:00:30Z'));
+  await page.evaluate(() => {
+    const now = Date.now() / 1000;
+    window.quotaChanges = 0;
+    window.refreshAsterQuota = () => { window.quotaChanges++; };
+    snapshot.accounts = [
+      {...snapshot.accounts[0], usageKey:'test-active', fetchedAt:now, reset5:now+30, reset7:now+80000},
+      {id:'three', kind:'account', label:'Studio', usageKey:'test-other', fetchedAt:now-120,
+       week:81, five:55, reset5:now+300, reset7:now+180000, failed:true, stale:true},
+      {...snapshot.accounts[1], week:80, five:80},
+      ...Array.from({length:6},(_,i)=>({id:'extra'+i,kind:'account',label:'Quota '+i,week:70,five:19,
+        fetchedAt:now-700, refreshing:i === 0, stale:i > 0}))
+    ];
+    window.updateAccounts(snapshot);
+  });
+  assert.equal(await page.evaluate(()=>quotaChanges),1);
+  assert.match(await toggle.innerText(), /(?:已更新|Updated) · \d\d:\d\d:\d\d/);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor('test-other').week),81);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor(undefined)),undefined);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor('unknown')),undefined);
+  if (compact) {
+    await page.setViewportSize({width:320,height:480});
+    assert(await toggle.evaluate(n=>n.scrollWidth<=n.clientWidth));
+  }
   await toggle.click();
-  assert.equal(await page.locator('#asList .as-item').count(),2);
+  const items = page.locator('#asList .as-item');
+  assert.equal(await items.count(),9);
   assert.equal(await page.locator('.as-name b').count(),0);
-  assert.equal(await page.locator('#asterPicker').evaluate(el=>el.scrollWidth>el.clientWidth),false);
+  assert.match(await items.nth(1).innerText(), /刷新失败|Failed/);
+  assert.match(await items.nth(1).innerText(), /81%/);
+  assert.equal(await items.nth(2).locator('.as-quota').count(),0);
+  assert.match(await items.nth(2).innerText(), /不支持|unavailable/);
+  assert.match(await items.nth(3).innerText(), /刷新中|Updating/);
+  assert.match(await items.nth(4).innerText(), /缓存|Cached/);
+  assert(await page.locator('#asterPicker, #asList').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth)));
   await page.click('#asRefresh');
+  // In-place updates keep the selected button and scroll position intact.
+  assert(await page.evaluate(()=>{
+    const selected = document.querySelector('#asList [data-choose="7"]');
+    selected.focus();
+    const list = document.getElementById('asList');
+    list.scrollTop = 135;
+    const top = list.scrollTop;
+    snapshot.accounts[0].refreshing = true;
+    snapshot.accounts[1].week = 68;
+    snapshot.accounts[1].stale = snapshot.accounts[1].failed = false;
+    window.updateAccounts(snapshot);
+    return top > 0 && list.scrollTop === top && document.activeElement === selected && !selected.disabled;
+  }));
+  assert.match(await items.nth(0).innerText(), /刷新中|Updating/);
+  assert.match(await items.nth(1).innerText(), /68%/);
+  await page.clock.fastForward(31000);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor('test-active').five),null);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor('test-active').week),64);
+  assert.equal(await page.evaluate(()=>quotaChanges),3);
+  assert.equal(await items.first().locator('.as-quota b').first().textContent(),'—');
+  assert.equal(await items.first().locator('.as-quota b').last().textContent(),'64%');
+  assert.doesNotMatch(await toggle.getAttribute('title'), /0%/);
   await page.evaluate(()=>window.updateAccounts({...snapshot,busy:true}));
-  assert(await page.locator('[data-choose]').isDisabled());
+  assert(await page.locator('[data-choose]').first().isDisabled());
   await page.evaluate(()=>window.updateAccounts(snapshot));
-  await page.click('[data-choose]');
+  await page.click('[data-choose="2"]');
   await toggle.click();
   await page.click('#asManage');
+  await toggle.click();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.getElementById('asterIdentity').getAttribute('aria-expanded')==='false');
+  const open = {action:'accountPicker',value:true}, close = {action:'accountPicker',value:false};
   assert.deepEqual(await page.evaluate(()=>messages.filter(m=>m.action.startsWith('account'))),[
-    {action:'accountRefresh',value:true},{action:'accountSwitch',value:'two'},{action:'accountManage',value:true}
+    open,{action:'accountRefresh',value:true},close,{action:'accountSwitch',value:'two'},
+    open,close,{action:'accountManage',value:true},open,close
   ]);
   assert.deepEqual(errors,[]);
   await page.close();

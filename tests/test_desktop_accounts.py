@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import desktop_accounts as profiles
 from desktop_accounts import AccountError, DesktopAccounts
+from codex_attribution import public_account_key
 
 
 def login(account, value="test-access"):
@@ -129,8 +130,8 @@ class DesktopAccountTests(unittest.TestCase):
         with self.assertRaisesRegex(AccountError, "conflict"):
             self.store.refresh_auth(two, second, first)
         self.store.update_quota(two, dict(
-            primary=dict(usedPercent=7, windowDurationMins=300, resetsAt=1820000000),
-            secondary=dict(usedPercent=35, windowDurationMins=10080, resetsAt=1820050000),
+            primary=dict(usedPercent=7, windowDurationMins=300, resetsAt=3000000000),
+            secondary=dict(usedPercent=35, windowDurationMins=10080, resetsAt=3000050000),
             planType="plus"))
         active = self.call("list")["accounts"][1]
         self.assertEqual((active["five"], active["week"], active["plan"]), (93, 65, "Plus"))
@@ -140,6 +141,26 @@ class DesktopAccountTests(unittest.TestCase):
         self.assertEqual(self.auth.read_bytes(), first)
         self.call("remove", id=two)
         self.assertNotIn(two.encode(), self.store.usage.read_bytes())
+
+    def test_refresh_during_review_and_expired_window(self):
+        one = self.store.import_login(login("acct-test"))["accounts"][0]["id"]
+        request = self.call("review", id=one)["review"]
+        active = self.call("list")["accounts"][0]
+        self.assertEqual(active["usageKey"], public_account_key("acct:acct-test"))
+        self.assertIsNone(active["fetchedAt"])
+        self.store.update_quota(one, dict(primary=dict(usedPercent=31, windowDurationMins=300, resetsAt=1),
+            secondary=dict(usedPercent=40, durationMinutes=10085, resetsAt=3000000000), planType="plus"))
+        active = self.call("switch", id=one, confirmation=request["confirmation"])["accounts"][0]
+        self.assertTrue(active["active"])
+        self.assertTrue(active["stale"])
+        self.assertNotIn("five", active)
+        self.assertGreater(active["fetchedAt"], 0)
+        self.assertEqual(active["week"], 60)
+        self.assertEqual(active["plan"], "Plus")
+        with self.assertRaisesRegex(AccountError, "quota_unavailable"):
+            self.store.update_quota(one, {})
+        self.store = DesktopAccounts(self.data, self.home)
+        self.assertEqual(self.call("list")["accounts"][0], active)
 
     def test_distinct_members_of_shared_workspace(self):
         def member(name):

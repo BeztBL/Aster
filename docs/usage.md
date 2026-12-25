@@ -52,6 +52,14 @@ Open **Codex → Manage accounts → Add account** at the top of either dashboar
 - **Subscription accounts** support browser sign-in. Sign-in and quota refresh require the Codex CLI. On Windows and Linux, **Save current login** can import a readable file-based login. The Mac app supports migration from Codex Account Switcher under its [MIT license](../Sources/Accounts/LICENSE.txt).
 - **Custom API** requires a Responses API compatible base URL and key. Name and model are optional. Choose a trusted HTTPS endpoint. HTTP is allowed only on loopback. Changing the endpoint requires you to enter the key again.
 
+### Check remaining quota
+
+Opening the dashboard checks the current subscription’s five-hour and weekly limits. Open the account picker or management list to check all subscriptions independently. Custom API profiles are excluded. Select **Refresh quotas** in the picker to retry.
+
+The timestamp shows the last successful read. If one account shows **Failed**, the others can still update. Once a reset time passes, that window shows a dash until it refreshes. The other window remains visible if still valid. Checking quotas leaves your active account and reset credits unchanged.
+
+While the dashboard is visible, macOS checks about every 25 seconds and Windows and Linux about every 30 seconds. The Mac menu bar checks the current subscription about every 50 seconds in the background. Overlapping reads are combined and provider usage may lag.
+
 ### Switch safely
 
 1. Finish or stop active tasks. On Windows and Linux, close the clients using the same Codex home directory.

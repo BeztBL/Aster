@@ -27,6 +27,7 @@
 - **汇总六个来源。** 自动读取 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 的本机记录，也支持导入 xAI 账单 CSV。
 - **对比订阅与按量计费。** 填入实际月费，就能与当月用量的等效 API 费用对比。换过套餐时，可以单独修改某个月的金额。
 - **管理 Codex 账号。** 查看剩余额度，在订阅账号和自定义 API 之间切换。筛选历史用量不会改变当前账号。
+- **查看额度更新时间。** 打开悬浮窗会检查当前订阅，展开账号列表会分别查询各订阅的 5 小时和每周剩余额度。查询失败时会标记旧数据，过了重置时间的数值会隐藏。自定义 API 不参与查询。
 - **查找用量高峰的原因。** 选定时段，按模型、会话或 Codex 账号查看明细。用量记录保存在本机。
 
 <p align="center">
@@ -40,18 +41,18 @@
 
 ## 下载 Aster
 
-| 系统 | 下载 v1.9.0 | 完整解压后运行 |
+| 系统 | 下载最新正式版 | 完整解压后运行 |
 | --- | --- | --- |
-| macOS 14+ · Intel 与 Apple Silicon | [Aster 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-macOS-Universal.zip) | `Install_Aster.command` |
-| Windows 10 / 11 | [Aster Windows 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
-| Linux · x86_64 与 ARM64 | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/Aster-Linux.tar.gz) | `sh install.sh` |
-| macOS 13+ · 仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/download/v1.9.0/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
+| macOS 14+ · Intel 与 Apple Silicon | [Aster 通用版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip) | `Install_Aster.command` |
+| Windows 10 / 11 | [Aster Windows 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip) | `Install_AIUsageHub_Windows.bat` |
+| Linux · x86_64 与 ARM64 | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
+| macOS 13+ · 仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
 macOS 14 及以上需要切换账号时，请选 **Aster 通用版**。两个 Mac 版本均使用本地签名，未经 Apple 公证。升级前请退出旧版，原 AI Usage Hub 用量账本会继续沿用。
 
 用量看板需要 Python 3.9 或更高版本。Windows 和 Linux 推荐 Python 3.11 及以上，使用 3.9–3.10 修改已有 Codex 配置时需安装 `tomli`。通过浏览器登录和刷新订阅额度需要可用的 Codex CLI。
 
-[安装与常见问题](docs/installation.zh-CN.md) · [安装包校验值](https://github.com/BeztBL/Aster/releases/download/v1.9.0/SHA256SUMS.txt) · [发布说明](https://github.com/BeztBL/Aster/releases/tag/v1.9.0)
+[安装与常见问题](docs/installation.zh-CN.md) · [安装包校验值](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt) · [发布说明](https://github.com/BeztBL/Aster/releases/latest)
 
 ## 第一次对比订阅月费
 
