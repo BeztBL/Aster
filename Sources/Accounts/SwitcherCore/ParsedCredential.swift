@@ -17,6 +17,7 @@ struct ParsedCredential: Sendable {
     static let maximumCredentialBytes = 1_048_576
 
     let hasTokens: Bool
+    let hasAPIKey: Bool
     let selectedAccountID: String?
     let tokenAccountID: String?
     let email: String?
@@ -31,11 +32,36 @@ struct ParsedCredential: Sendable {
         return AccountIdentity(accountID: accountID, email: email)
     }
 
+    /// Decodable ignores unknown fields. Only a known, empty Codex placeholder
+    /// can safely stand in for a missing file when deciding whether to switch.
+    static func isSignedOutPlaceholder(_ data: Data) -> Bool {
+        func empty(_ value: Any?) -> Bool {
+            guard let value, !(value is NSNull) else { return true }
+            return (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+        }
+        guard data.count <= maximumCredentialBytes,
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(payload.keys).isSubset(of: ["OPENAI_API_KEY", "tokens", "auth_mode", "last_refresh"]),
+              ["auth_mode", "last_refresh"].allSatisfy({
+                  payload[$0] == nil || payload[$0] is NSNull || payload[$0] is String
+              }),
+              empty(payload["OPENAI_API_KEY"]) else { return false }
+        guard let tokens = payload["tokens"], !(tokens is NSNull) else { return true }
+        guard let fields = tokens as? [String: Any],
+              Set(fields.keys).isSubset(of: ["account_id", "id_token", "access_token", "refresh_token"]) else {
+            return false
+        }
+        return fields.values.allSatisfy(empty)
+    }
+
     static func decode(_ data: Data) throws -> ParsedCredential {
         let credential = try JSONDecoder().decode(CredentialPayload.self, from: data)
-        guard let tokens = credential.tokens else {
+        let hasAPIKey = nonempty(credential.apiKey) != nil
+        guard let tokens = credential.tokens,
+              [tokens.account_id, tokens.id_token, tokens.access_token, tokens.refresh_token].contains(where: { nonempty($0) != nil }) else {
             return ParsedCredential(
                 hasTokens: false,
+                hasAPIKey: hasAPIKey,
                 selectedAccountID: nil,
                 tokenAccountID: nil,
                 email: nil,
@@ -50,6 +76,7 @@ struct ParsedCredential: Sendable {
         let auth = claims?.auth
         return ParsedCredential(
             hasTokens: true,
+            hasAPIKey: hasAPIKey,
             selectedAccountID: nonempty(tokens.account_id),
             tokenAccountID: nonempty(auth?.chatgpt_account_id),
             email: nonempty(claims?.email),
@@ -119,13 +146,20 @@ struct ParsedCredential: Sendable {
     }
 
     private struct CredentialPayload: Decodable {
+        let apiKey: String?
         let tokens: TokensPayload?
+
+        enum CodingKeys: String, CodingKey {
+            case apiKey = "OPENAI_API_KEY"
+            case tokens
+        }
     }
 
     private struct TokensPayload: Decodable {
         let account_id: String?
         let id_token: String?
         let access_token: String?
+        let refresh_token: String?
     }
 
     private struct ClaimsPayload: Decodable {

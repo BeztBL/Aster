@@ -40,6 +40,35 @@ async function check(browser, compact, lang) {
   await page.evaluate(()=>window.updateAccounts(snapshot));
   // Retain display compatibility with cached data from older app versions.
   assert.match(await toggle.innerText(), /缓存|Cached/);
+  // A ledger scan can still name the previous profile after the live login disappears.
+  await page.evaluate(compact => {
+    const scope = payload.scopes.all;
+    payload.scopes.codex = scope;
+    payload.codexAccounts = [{key:'test-active',kind:'account',label:'Demo',isActive:true}];
+    payload.codexAccountScopes = {'test-active':scope};
+    payload.explorer.accounts = ['test-active'];
+    snapshot.accounts[0].usageKey = 'test-active';
+    redraw();
+    if (compact) selectScope('codex');
+    window.updateAccounts(snapshot);
+  },compact);
+  const selected = async () => compact
+    ? !!(await page.locator('#codexAcctChips .configured').count())
+    : /已选中|Selected/.test(await page.locator('#account option[value="test-active"]').innerText());
+  assert(await selected());
+  if (!compact) {
+    await page.selectOption('#account','test-active');
+    await page.focus('#account');
+  }
+  await page.evaluate(() => window.updateAccounts({accounts:snapshot.accounts.map(a=>({...a,active:false}))}));
+  assert(!(await selected()));
+  if (!compact) {
+    assert.equal(await page.inputValue('#account'),'test-active');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'account');
+    assert.doesNotMatch(await page.getAttribute('#account','title'),/已选中|Selected/);
+  }
+  await page.evaluate(()=>window.updateAccounts(snapshot));
+  assert(await selected());
   await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T12:00:30Z'));
   await page.evaluate(() => {

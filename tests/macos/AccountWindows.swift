@@ -71,6 +71,21 @@ private enum AccountWindows {
         api.confirm(model: model) { count += 1 }
         guard api.phase == .failed(nil), count == 2, model.activeAccountID == personal.id else { throw Failure.behavior }
         try await snapshot("changed", 522, 383, dialog(api))
+
+        // If the currently signed-in GPT account expires and Codex removes auth.json before or during review,
+        // confirming a switch to another account must still complete instead of deadlocking.
+        let studio = model.accounts[1]
+        let expiredReview = SwitchReview(model: model, target: studio)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("active/auth.json"))
+        expiredReview.confirm(model: model) { count += 1 }
+        for _ in 0..<300 where expiredReview.working { try await Task.sleep(for: .milliseconds(10)) }
+        guard expiredReview.phase == .complete, count == 3, model.activeAccountID == studio.id,
+              model.activeIdentityConfirmed else { throw Failure.behavior }
+        // Switch back to Personal so subsequent assertions observe the same active account.
+        let backReview = SwitchReview(model: model, target: personal)
+        backReview.confirm(model: model) { count += 1 }
+        for _ in 0..<300 where backReview.working { try await Task.sleep(for: .milliseconds(10)) }
+        guard backReview.phase == .complete, count == 4, model.activeAccountID == personal.id else { throw Failure.behavior }
         let legacy = model.accounts.filter(\.isAPIProfile)
         guard legacy.count == 4, legacy.allSatisfy({ !$0.isCustomAPI && $0.apiEndpoint != nil }) else { throw Failure.behavior }
         // Custom entries never borrow a prior destination's key or the legacy preset settings.
@@ -96,7 +111,7 @@ private enum AccountWindows {
         try await snapshot("customReview", 522, 383, dialog(draft))
         try await model.saveCustomAPI(id: custom.id, name: "", baseURL: sample, token: "", modelID: "")
         draft.confirm(model: model) { count += 1 }
-        guard draft.phase == .failed(nil), count == 3, model.activeAccountID == activeBefore,
+        guard draft.phase == .failed(nil), count == 5, model.activeAccountID == activeBefore,
               let edited = model.accounts.last, model.profileLabel(edited) == "Custom API" else { throw Failure.behavior }
         await model.removeAccount(id: custom.id)
         guard model.accounts.count == countBefore, model.activeAccountID == activeBefore else { throw Failure.behavior }

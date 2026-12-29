@@ -276,6 +276,132 @@ class DesktopAccountTests(unittest.TestCase):
         self.activate("restore")
         self.assertEqual(self.config.read_bytes(), original.replace(b"true", b"false"))
 
+    def test_first_subscription_switch_preserves_manual_and_mixed_credentials(self):
+        target = self.store.import_login(login("acct-target"))["accounts"][0]["id"]
+        mixed = dict(json.loads(login("acct-sample")), OPENAI_API_KEY="manual")
+        for raw in (b'{"OPENAI_API_KEY":"manual"}', json.dumps(mixed).encode(), b'{"other":null}'):
+            with self.subTest(raw=raw):
+                self.auth.write_bytes(raw)
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("review", id=target)
+                self.assertEqual(self.auth.read_bytes(), raw)
+                self.assertFalse(self.store.activation.exists())
+
+    def test_only_known_empty_placeholders_are_signed_out(self):
+        for raw in (None, b'{}', b'{"OPENAI_API_KEY":"  ","tokens":null}',
+                    b'{"auth_mode":"chatgpt","last_refresh":null,"tokens":{}}',
+                    b'{"tokens":{"account_id":null,"id_token":"","access_token":" ","refresh_token":null}}'):
+            with self.subTest(raw=raw):
+                self.assertTrue(profiles._signed_out(raw))
+        for raw in (b'', b'{', b'null', b'[]', b'{"other":null}', b'{"auth_mode":{}}',
+                    b'{"last_refresh":42}', b'{"OPENAI_API_KEY":false}', b'{"OPENAI_API_KEY":"manual"}',
+                    b'{"tokens":""}', b'{"tokens":{"unknown":null}}', b'{"tokens":{"id_token":1}}',
+                    b'{"tokens":{"refresh_token":"present"}}', b'{"tokens":{"account_id":"present"}}',
+                    b'{"tokens":{"id_token":"present"}}', b'{"tokens":{"access_token":"present"}}'):
+            with self.subTest(raw=raw):
+                self.assertFalse(profiles._signed_out(raw))
+        self.assertFalse(profiles._signed_out(b'{}' + b' ' * (1024 * 1024)))
+
+    def test_signed_out_subscription_can_be_reselected_but_not_removed(self):
+        self.auth.write_bytes(login("acct-first"))
+        one = self.call("capture")["accounts"][0]["id"]
+        for placeholder in (None, b'{"tokens":{}}'):
+            if placeholder is None:
+                self.auth.unlink()
+            else:
+                self.auth.write_bytes(placeholder)
+            row, = self.call("list")["accounts"]
+            self.assertFalse(row["active"])
+            self.assertFalse(row["canRemove"])
+            with self.assertRaisesRegex(AccountError, "active"):
+                self.call("remove", id=one)
+            self.assertTrue(self.activate(one)["accounts"][0]["active"])
+            self.assertEqual(self.auth.read_bytes(), login("acct-first"))
+
+    def test_reviewed_subscription_can_sign_out_before_confirmation(self):
+        self.auth.write_bytes(login("acct-first"))
+        self.call("capture")
+        two = self.store.import_login(login("acct-second"))["accounts"][1]["id"]
+        api = self.api()
+        # Before the first activation, then with an existing activation record.
+        token = self.call("review", id=two)["review"]["confirmation"]
+        self.auth.unlink()
+        result = self.call("switch", id=two, confirmation=token)
+        self.assertTrue(result["accounts"][1]["active"])
+        self.assertEqual(self.auth.read_bytes(), login("acct-second"))
+        with self.assertRaisesRegex(AccountError, "confirmation"):
+            self.call("switch", id=two, confirmation=token)
+        token = self.call("review", id=api)["review"]["confirmation"]
+        self.auth.write_bytes(b'{"tokens":{"access_token":null}}')
+        result = self.call("switch", id=api, confirmation=token)
+        self.assertTrue(result["accounts"][2]["active"])
+        self.assertEqual(self.auth.read_bytes(), b'{"tokens":{"access_token":null}}')
+
+    def test_sign_out_does_not_approve_other_file_changes(self):
+        self.auth.write_bytes(login("acct-first"))
+        one = self.call("capture")["accounts"][0]["id"]
+        two = self.store.import_login(login("acct-second"))["accounts"][1]["id"]
+        for path, change in ((self.config, b""), (self.store.files / one / "auth.json", login("acct-first", "new")),
+                             (self.store.files / two / "auth.json", login("acct-second", "new"))):
+            with self.subTest(path=path.name):
+                self.auth.write_bytes(login("acct-first"))
+                token = self.call("review", id=two)["review"]["confirmation"]
+                self.auth.unlink()
+                path.write_bytes(change)
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("switch", id=two, confirmation=token)
+                self.assertFalse(self.auth.exists())
+                self.assertEqual(path.read_bytes(), change)
+                self.assertFalse(self.store.activation.exists())
+
+    def test_review_does_not_allow_unknown_logout_or_changed_login(self):
+        self.auth.write_bytes(login("acct-first"))
+        self.call("capture")
+        two = self.store.import_login(login("acct-second"))["accounts"][1]["id"]
+        for raw in (b'{"unrecognized":null}', b'{"tokens":{"other":""}}', b'{"OPENAI_API_KEY":"manual"}',
+                    login("acct-new"), login("acct-first", "rotated")):
+            with self.subTest(raw=raw):
+                self.auth.write_bytes(login("acct-first"))
+                token = self.call("review", id=two)["review"]["confirmation"]
+                self.auth.write_bytes(raw)
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("switch", id=two, confirmation=token)
+                self.assertEqual(self.auth.read_bytes(), raw)
+                self.assertFalse(self.store.activation.exists())
+        self.auth.write_bytes(login("acct-first"))
+        self.activate(self.api())
+        token = self.call("review", id=two)["review"]["confirmation"]
+        self.auth.unlink()
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("switch", id=two, confirmation=token)
+
+    def test_expired_signed_out_account_allows_switching_and_protects_manual_keys(self):
+        self.auth.write_bytes(login("acct-expired"))
+        one = self.call("capture", name="Expired")["accounts"][0]["id"]
+        two = self.store.import_login(login("acct-backup"), "Backup")["accounts"][1]["id"]
+        api_id = self.api(name="Fallback")
+        # 1. Signed out after capture (no desktop-activation.json yet): auth.json deleted by Codex.
+        self.auth.unlink()
+        listed = {row["id"]: row for row in self.call("list")["accounts"]}
+        self.assertFalse(listed[one]["active"])
+        self.activate(two)
+        self.assertEqual(self.auth.read_bytes(), login("acct-backup"))
+        # 2. Signed out after switch (desktop-activation.json present): placeholder auth.json with null tokens.
+        self.auth.write_bytes(b'{"OPENAI_API_KEY": null, "tokens": null}')
+        listed = {row["id"]: row for row in self.call("list")["accounts"]}
+        self.assertFalse(listed[two]["active"])
+        self.activate(one)
+        self.assertEqual(self.auth.read_bytes(), login("acct-expired"))
+        # 3. Signed out again, then switch to an API profile cleanly.
+        self.auth.unlink()
+        self.activate(api_id)
+        self.assertTrue(self.call("list")["canRestore"])
+        # 4. Untracked manual OPENAI_API_KEY in auth.json must still raise conflict.
+        self.activate(one)
+        self.auth.write_bytes(b'{"OPENAI_API_KEY": "sk-untracked", "tokens": null}')
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.activate(two)
+
 
 if __name__ == "__main__":
     unittest.main()

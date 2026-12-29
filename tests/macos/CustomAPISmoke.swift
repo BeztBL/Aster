@@ -151,6 +151,17 @@ private enum CustomAPISmoke {
         try check(try await store.syncActiveCredential().activeAccountID == owner, "Incorrect subscription after restore")
         print("PASS  Isolated CLI configuration, API-to-API switch, active edit guard and login restoration")
 
+        let placeholder = Data(#"{"OPENAI_API_KEY":null,"tokens":{"access_token":""}}"#.utf8)
+        try placeholder.write(to: auth)
+        try check(try await store.syncActiveCredential().activeAccountID == nil, "Sign-out was not recognized")
+        try await service.switchAccount(to: first.id)
+        try await verify(first, endpoint, firstKey, customModel)
+        try check(try Data(contentsOf: auth) == placeholder, "API switch changed the sign-out placeholder")
+        try await service.switchAccount(to: owner)
+        try check(try Data(contentsOf: auth) == login, "Sign-out overwrote the saved login")
+        try check(try String(contentsOf: config, encoding: .utf8) == original, "Sign-out changed original config")
+        print("PASS  Signed-out login to custom API and back to saved subscription")
+
         let moved = try await save(first.id, "Moved", other, movedKey)
         try await service.switchAccount(to: moved.id)
         try await verify(moved, other, movedKey, originalModel)
@@ -163,7 +174,7 @@ private enum CustomAPISmoke {
         let restored = try String(contentsOf: config, encoding: .utf8)
         try check(restored.contains("notifications = true") && !restored.contains(movedKey) && !restored.contains("aster-"),
                   "Unrelated edits lost or API settings persisted after restore")
-        try check(await desktop.events == Array(repeating: ["close", "open"], count: 5).flatMap { $0 },
+        try check(await desktop.events == Array(repeating: ["close", "open"], count: 7).flatMap { $0 },
                   "Unexpected simulated desktop handoff order")
         print("PASS  Changed endpoint, retained independent settings and restored the original account")
 

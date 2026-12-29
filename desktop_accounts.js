@@ -96,9 +96,29 @@
     signingIn = false;
   }
   const quotaLabels = new Map();
+  let listLayout;
   function hideQuotas() {
     if (quotaLabels.size) window.AUHDesktop.post?.('accountManagerList',false);
     quotaLabels.clear();
+    listLayout = undefined;
+  }
+  function layout(state) {
+    return JSON.stringify([state.canRestore, state.accounts.map(a => [a.id,a.kind,a.label,a.active,a.canRemove])]);
+  }
+  function updateList(state) {
+    if (pending || !listLayout) return;
+    // Preserve the current controls on quota-only reads. A sign-out or a
+    // switch in a second window also changes which actions are available.
+    if (layout(state) === listLayout) return updateQuotas(state.accounts);
+    const top = body.scrollTop;
+    const focus = document.activeElement?.dataset;
+    showAccounts(state, undefined, true);
+    body.scrollTop = top;
+    if (focus?.amAction) {
+      const same = Array.from(dialog.querySelectorAll('button')).find(el =>
+        el.dataset.amAction === focus.amAction && el.dataset.amId === focus.amId);
+      (same || header.querySelector('h2')).focus({preventScroll:true});
+    }
   }
   function updateQuotas(accounts) {
     for (const a of accounts) {
@@ -183,8 +203,13 @@
     screen(t('管理账号','Manage accounts'));
     perform({action:'list'}, showAccounts);
   }
-  function showAccounts(state, message) {
-    screen(t('管理账号','Manage accounts'));
+  function showAccounts(state, message, updating = false) {
+    if (updating) {
+      body.replaceChildren();
+      footer.replaceChildren();
+      quotaLabels.clear();
+    } else screen(t('管理账号','Manage accounts'));
+    listLayout = layout(state);
     const hidden = window.AUHDesktop.privacy();
     state.accounts.forEach((account,i) => {
       const {id,active} = account;
@@ -200,7 +225,8 @@
       } else {
         if (api) item.append(button('edit',t('编辑','Edit') + ' ' + name,() =>
           perform({action:'details',id}, state => apiForm(state.details)), 'icon','edit',id));
-        item.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
+        if (account.canRemove !== false)
+          item.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
         item.append(button('switch',t('切换','Switch'),() => switchTo(id), 'secondary',null,id));
       }
       body.append(item);
@@ -213,8 +239,8 @@
     });
     if (quotaLabels.size) {
       updateQuotas(state.accounts);
-      window.AUHDesktop.post?.('accountManagerList',true);
-    }
+      if (!updating) window.AUHDesktop.post?.('accountManagerList',true);
+    } else if (updating) window.AUHDesktop.post?.('accountManagerList',false);
     if (!state.accounts.length) body.append(node('div','empty',icon('user'),
       node('strong',null,t('还未添加账号','No accounts yet')),
       t('添加 Codex 订阅账号或自定义 API。','Add a Codex subscription or custom API.')));
@@ -421,5 +447,5 @@
       delete picker.dataset.refreshing;
     }
   }
-  window.AsterDesktopAccounts = {manage,switchTo,refresh,updateQuotas};
+  window.AsterDesktopAccounts = {manage,switchTo,refresh,updateList,updateQuotas};
 })();

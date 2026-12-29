@@ -109,8 +109,8 @@ enum AccountFixture {
         func switchAccount(to targetID: UUID, progress: SwitchProgress?) async throws {
             // The API handoff requires a real Codex executable. Keep API profiles display-only.
             let registry = try await store.loadRegistry()
-            guard let active = registry.activeAccountID,
-                  registry.accounts.contains(where: { $0.id == active && !$0.isAPIProfile }),
+            let active = registry.activeAccountID
+            guard active == nil || registry.accounts.contains(where: { $0.id == active && !$0.isAPIProfile }),
                   registry.accounts.contains(where: { $0.id == targetID && !$0.isAPIProfile })
             else { throw Failure.unsupportedOperation }
             try await SwitchService(desktop: self, store: store, codex: Client())

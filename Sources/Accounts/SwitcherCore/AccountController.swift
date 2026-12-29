@@ -51,11 +51,17 @@ open class AccountController {
         didSet { if settings != oldValue { finishMutation() } }
     }
     public private(set) var isMutating = false {
-        willSet { if newValue != isMutating { prepareForMutation() } }
+        willSet {
+            if newValue { cancelPanelRefresh() }
+            if newValue != isMutating { prepareForMutation() }
+        }
         didSet { if isMutating != oldValue { finishMutation() } }
     }
     public private(set) var isAddingAccount = false {
-        willSet { if newValue != isAddingAccount { prepareForMutation() } }
+        willSet {
+            if newValue { cancelPanelRefresh() }
+            if newValue != isAddingAccount { prepareForMutation() }
+        }
         didSet { if isAddingAccount != oldValue { finishMutation() } }
     }
     public var visibleError: OperationError? {
@@ -75,6 +81,8 @@ open class AccountController {
     private var hasStarted = false
     private var startTask: Task<Void, Never>?
     private var usageRefreshTask: Task<Void, Never>?
+    private var panelRefreshTask: Task<Void, Never>?
+    private var pendingPanelRefresh: (all: Bool, minimumAge: TimeInterval)?
     private var subscriptionRefreshTask: Task<Void, Never>?
     private var usageTeardownTask: Task<Void, Never>?
     private var backgroundPollTask: Task<Void, Never>?
@@ -224,10 +232,43 @@ open class AccountController {
         }
     }
 
-    /// Visible panels only request rate limits. Billing details, identity
-    /// synchronization and automatic resets keep their original schedule.
-    public func refreshQuotas(all: Bool, minimumAge: TimeInterval = 5) {
-        guard !isMutating, !isAddingAccount, usageRefreshTask == nil, hasStarted else { return }
+    private func cancelPanelRefresh() {
+        panelRefreshTask?.cancel()
+        panelRefreshTask = nil
+        pendingPanelRefresh = nil
+    }
+
+    /// Recheck the displayed identity before selecting quota readers. Keep this
+    /// read independent of slow billing/usage jobs and coalesce concurrent opens.
+    public func refreshQuotas(all: Bool, minimumAge: TimeInterval = 5, checkIdentity: Bool = false) {
+        guard !isMutating, !isAddingAccount, hasStarted else { return }
+        if checkIdentity || panelRefreshTask != nil {
+            let pending = pendingPanelRefresh
+            pendingPanelRefresh = (all || pending?.all == true, min(minimumAge, pending?.minimumAge ?? minimumAge))
+            guard panelRefreshTask == nil else { return }
+            panelRefreshTask = Task { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                let observed: UUID?
+                let confirmed: Bool
+                do {
+                    observed = try await self.store.observedActiveAccountID(in: self.accounts)
+                    confirmed = true
+                } catch {
+                    observed = nil
+                    confirmed = false
+                }
+                guard !Task.isCancelled, let request = self.pendingPanelRefresh else { return }
+                self.panelRefreshTask = nil
+                self.pendingPanelRefresh = nil
+                self.withBatchedUpdates {
+                    self.activeAccountID = observed
+                    self.activeIdentityConfirmed = confirmed
+                }
+                self.refreshQuotas(all: request.all, minimumAge: request.minimumAge)
+            }
+            return
+        }
+        guard usageRefreshTask == nil else { return }
         let now = Date()
         for account in accounts where !account.isAPIProfile && (all || account.id == activeAccountID) {
             let id = account.id
@@ -301,6 +342,7 @@ open class AccountController {
     }
 
     public func waitForWeeklyUsageRefresh() async {
+        await panelRefreshTask?.value
         await usageRefreshTask?.value
         for task in Array(quotaReads.values) { _ = await task.value }
         await subscriptionRefreshTask?.value
@@ -344,6 +386,7 @@ open class AccountController {
     }
 
     public func stopBackgroundUsageRefresh() {
+        cancelPanelRefresh()
         isBackgroundUsageRefreshEnabled = false
         backgroundPollGeneration = UUID()
         hasPendingResetCheck = false
@@ -464,14 +507,17 @@ open class AccountController {
 
     public func switchAccount(to id: UUID, progress: SwitchProgress? = nil) async {
         guard !isMutating, !isAddingAccount else { return }
-        let reviewedID = activeAccountID
+        let reviewedID = activeIdentityConfirmed ? activeAccountID : nil
+        let reviewedLogin = accounts.contains { $0.id == reviewedID && !$0.isAPIProfile }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
         do {
             try await cancelUsageRefresh()
             try await syncActiveIdentity()
-            // A sign-in outside Aster may have changed since the user reviewed the handoff.
-            guard reviewedID == activeAccountID, id != activeAccountID else { return }
+            // Only a reviewed subscription may expire during confirmation.
+            // A different login or a removed API selection requires a new review.
+            guard reviewedID == activeAccountID || (reviewedLogin && activeAccountID == nil),
+                  id != activeAccountID else { return }
             try await switchService.switchAccount(to: id, progress: progress)
             let registry = try await store.loadRegistry()
             withBatchedUpdates {
@@ -876,7 +922,7 @@ open class AccountController {
             })
             withBatchedUpdates {
                 apply(registry)
-                activeIdentityConfirmed = activeAccountID != nil || accounts.isEmpty
+                activeIdentityConfirmed = true
             }
         } catch {
             withBatchedUpdates {

@@ -113,7 +113,7 @@ def _quota(executable, auth):
             timeout.start()
             try:
                 _write(process, {"id": 1, "method": "initialize", "params": {
-                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.2"}}})
+                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.3"}}})
                 _result(process, 1)
                 _write(process, {"method": "initialized"})
                 _write(process, {"id": 2, "method": "account/rateLimits/read"})

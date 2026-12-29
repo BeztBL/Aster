@@ -381,6 +381,22 @@ function bounds(){
     all:E.rows.length?Math.min(midnight,Math.floor((E.rows[0][0]+offset)/DAY)*DAY-offset):midnight,custom:start(state.from)};
   return [from[state.range],state.range==='custom'?Math.min(data.asOf,start(state.to)+DAY-.001):data.asOf];
 }
+function accountOption(a){
+  const active=window.AsterControls?.isActive(a)??a.isActive;
+  return accountName(a.key)+(active?t(' · 已选中',' · Selected'):'');
+}
+// A sign-out can arrive between ledger scans. Keep the filter and its focus.
+if(window.AsterControls)window.refreshAsterQuota=()=>{
+  const select=$('account');
+  if(!select||!data)return;
+  for(const option of select.options){
+    const account=data.codexAccounts.find(a=>a.key===option.value);
+    if(!account)continue;
+    const label=accountOption(account);
+    if(option.text!==label)option.text=label;
+  }
+  if(select.selectedOptions[0])select.title=select.selectedOptions[0].text;
+};
 function filters(){
   const [lo,hi]=bounds();
   // Include the last fraction of a second before the next local midnight.
@@ -399,7 +415,7 @@ function filters(){
     rs.push(r);
   }
   selectedRows=rs;
-  const acctOptions=[['all',t('全部账号与 API','Accounts & APIs')],...data.codexAccounts.map(a=>[a.key,accountName(a.key)+(a.isActive?t(' · 已选中',' · Selected'):'')])];
+  const acctOptions=[['all',t('全部账号与 API','Accounts & APIs')],...data.codexAccounts.map(a=>[a.key,accountOption(a)])];
   const models=[...matching].map(i=>E.models[i]).sort((a,b)=>a.localeCompare(b));
   if(state.model&&!models.includes(state.model))models.push(state.model);
   const dates=state.range==='custom'?`<div class="dates row wrap">

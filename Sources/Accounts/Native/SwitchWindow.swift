@@ -10,17 +10,25 @@ final class SwitchReview: ObservableObject {
     }
 
     let original: AccountProfile?
+    let originalConfirmed: Bool
     let target: AccountProfile
     @Published private(set) var phase: Phase = .review
 
     init(model: AppModel, target: AccountProfile) {
         self.target = target
+        originalConfirmed = model.activeIdentityConfirmed
         original = model.activeIdentityConfirmed ? model.accounts.first { $0.id == model.activeAccountID } : nil
     }
 
     var working: Bool {
         if case .working = phase { return true }
         return false
+    }
+
+    private func originMatches(_ model: AppModel) -> Bool {
+        guard model.activeIdentityConfirmed == originalConfirmed else { return false }
+        let current = model.activeIdentityConfirmed ? model.activeAccountID : nil
+        return current == original?.id || (original?.isAPIProfile == false && current == nil)
     }
 
     func confirm(model: AppModel, finished: @escaping @MainActor () -> Void) {
@@ -30,7 +38,7 @@ final class SwitchReview: ObservableObject {
                   $0.apiBaseURL == target.apiBaseURL && $0.apiModel == target.apiModel
               }), !target.isAPIProfile || target.apiEndpoint != nil,
               model.activeAccountID != target.id,
-              (model.activeIdentityConfirmed ? model.activeAccountID : nil) == original?.id else {
+              originMatches(model) else {
             phase = .failed(nil)
             finished()
             return
@@ -38,6 +46,12 @@ final class SwitchReview: ObservableObject {
         phase = .working(nil)
         model.dismissError()
         Task {
+            // An already pending foreground read can finish between the click and this task.
+            guard originMatches(model) else {
+                phase = .failed(nil)
+                finished()
+                return
+            }
             await model.switchAccount(to: target.id) { [weak self] stage in
                 self?.phase = .working(stage)
             }
@@ -136,7 +150,10 @@ struct SwitchWindow: View {
         } else {
             caption = model.copy("原账号", "Previous", "Precedente")
         }
-        let label = profile.map(model.profileLabel) ?? model.copy("未确认", "Unconfirmed", "Non confermato")
+        let label = profile.map(model.profileLabel)
+            ?? (review.originalConfirmed
+                ? model.copy("未登录", "Signed out", "Disconnesso")
+                : model.copy("未确认", "Unconfirmed", "Non confermato"))
         return HStack(spacing: 10) {
             ProfileSymbol(api: profile?.isAPIProfile ?? false, active: active, size: 35)
             VStack(alignment: .leading, spacing: 4) {

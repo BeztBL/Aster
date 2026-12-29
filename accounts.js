@@ -235,6 +235,13 @@
     window.refreshAsterQuota?.();
   };
   window.AsterControls = {
+    isActive(account) {
+      if (!ready) return !!account.isActive;
+      const selected = accounts.find(a => a.active);
+      if (!selected || selected.kind !== account.kind) return false;
+      // Only uniquely identified subscriptions have a live ledger key.
+      return selected.usageKey ? selected.usageKey === account.key : !!account.isActive;
+    },
     quotaFor(key) {
       if (!key || typeof key !== 'string') return undefined;
       const matches = accounts.filter(a => a.usageKey === key && a.kind !== 'api');

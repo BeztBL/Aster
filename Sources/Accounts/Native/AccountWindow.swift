@@ -80,7 +80,7 @@ struct AccountWindow: View {
                 ProgressView().controlSize(.small).frame(width: 30, height: 30)
             } else {
                 AsterIconButton(symbol: "arrow.clockwise", title: model.copy("刷新额度", "Refresh quotas", "Aggiorna quote")) {
-                    model.refreshQuotas(all: true, minimumAge: 0)
+                    model.refreshQuotas(all: true, minimumAge: 0, checkIdentity: true)
                 }
             }
             AsterIconButton(symbol: "slider.horizontal.3", title: model.text("settings")) { page = .settings }

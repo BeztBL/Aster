@@ -306,7 +306,10 @@ public actor AccountStore: AccountStoring {
     public func activeCodexHome() -> URL { activeHomeURL }
 
     public func activeCredentialExists() -> Bool {
-        fileManager.fileExists(atPath: activeHomeURL.appending(path: "auth.json").path)
+        let url = activeHomeURL.appending(path: "auth.json")
+        guard fileManager.fileExists(atPath: url.path) else { return false }
+        guard let bytes = try? readChecked(url) else { return true }
+        return !ParsedCredential.isSignedOutPlaceholder(bytes)
     }
 
     public func createProfileDirectory(id: UUID) throws -> URL {
@@ -376,12 +379,33 @@ public actor AccountStore: AccountStoring {
     }
 
     private func readActiveCredential() throws -> (bytes: Data, identity: AccountIdentity)? {
-        guard activeCredentialExists() else { return nil }
-        let bytes = try readChecked(activeHomeURL.appending(path: "auth.json"))
-        guard let identity = try CredentialIdentity.decode(bytes) else {
+        let url = activeHomeURL.appending(path: "auth.json")
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        let bytes = try readChecked(url)
+        guard bytes.count <= ParsedCredential.maximumCredentialBytes,
+              let parsed = try? ParsedCredential.decode(bytes) else {
             throw CodexClientError.identityUnavailable
         }
-        return (bytes, identity)
+        if !parsed.hasAPIKey, let identity = parsed.localIdentity { return (bytes, identity) }
+        guard ParsedCredential.isSignedOutPlaceholder(bytes) else { throw CodexClientError.identityUnavailable }
+        return nil
+    }
+
+    /// A foreground check must never import a login or replace a saved profile
+    /// while its quota reader is running. Full synchronization happens separately.
+    func observedActiveAccountID(in profiles: [AccountProfile]) throws -> UUID? {
+        #if os(macOS)
+        if let provider = APIProfileConfig.markedProvider(in: try optionalContents(configURL)) {
+            guard let api = profiles.first(where: { $0.apiProvider == provider }),
+                  fileManager.fileExists(atPath: activationURL.path) else { throw AccountStoreError.activeProfileMissing }
+            return api.id
+        }
+        #endif
+        guard let (_, identity) = try readActiveCredential() else { return nil }
+        guard let profile = profiles.first(where: { !$0.isAPIProfile && identity.matches($0) }) else {
+            throw AccountStoreError.activeProfileMissing
+        }
+        return profile.id
     }
 
     private func clearActiveAccountIfMissing() throws -> AccountRegistry {
@@ -774,8 +798,9 @@ extension AccountStore {
         let authURL = activeHomeURL.appending(path: "auth.json")
         let beforeAuth = try optionalContents(authURL)
         let currentIsAPI = APIProfileConfig.isMarked(beforeConfig)
+        let hasLiveAuth = beforeAuth.map { !ParsedCredential.isSignedOutPlaceholder($0) } ?? false
         guard APIProfileConfig.markedProvider(in: beforeConfig) == original?.apiProvider,
-              currentIsAPI || beforeAuth == nil || original != nil else {
+              currentIsAPI || !hasLiveAuth || original != nil else {
             throw AccountStoreError.activeCredentialMismatch
         }
 

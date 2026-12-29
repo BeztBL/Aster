@@ -188,7 +188,10 @@ def _identity(raw, display=None):
     """Read local identity only. Codex performs all token validation and refreshes."""
     _check(isinstance(raw, bytes) and 0 < len(raw) <= 1024 * 1024, "no_login")
     try:
-        tokens = json.loads(raw)["tokens"]
+        payload = json.loads(raw)
+        key = payload.get("OPENAI_API_KEY")
+        _check(key is None or (isinstance(key, str) and not key.strip()), "no_login")
+        tokens = payload["tokens"]
         access = tokens["access_token"]
         _check(isinstance(access, str) and access.strip(), "no_login")
         account = tokens.get("account_id")
@@ -215,6 +218,32 @@ def _identity(raw, display=None):
         return [account, member]
     except (KeyError, ValueError, TypeError, AttributeError, IndexError, RecursionError):
         raise AccountError("no_login") from None
+
+
+def _signed_out(raw):
+    """Only recognize missing files and known, empty sign-out placeholders."""
+    if raw is None:
+        return True
+    if not isinstance(raw, bytes) or len(raw) > 1024 * 1024:
+        return False
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(payload, dict) or set(payload) - {"OPENAI_API_KEY", "tokens", "auth_mode", "last_refresh"}:
+        return False
+    if any(payload.get(key) is not None and not isinstance(payload[key], str)
+           for key in ("auth_mode", "last_refresh")):
+        return False
+    api_key = payload.get("OPENAI_API_KEY")
+    if api_key is not None and (not isinstance(api_key, str) or api_key.strip()):
+        return False
+    tokens = payload.get("tokens")
+    if tokens is None:
+        return True
+    if not isinstance(tokens, dict) or set(tokens) - {"account_id", "id_token", "access_token", "refresh_token"}:
+        return False
+    return not any(v is not None and (not isinstance(v, str) or v.strip()) for v in tokens.values())
 
 
 def _parse(text):
@@ -389,8 +418,14 @@ class DesktopAccounts:
         now = time.time()
         for row in reg["accounts"]:
             pid = row["id"]
-            item = dict(id=pid, label=self._label(row), active=reg.get("activeAccountID") == pid,
-                        kind="api" if row.get("apiProvider") else "account")
+            is_api = bool(row.get("apiProvider"))
+            selected = reg.get("activeAccountID") == pid
+            signed_out = selected and not is_api and _signed_out(_read(self.auth))
+            item = dict(id=pid, label=self._label(row), active=selected and not signed_out,
+                        kind="api" if is_api else "account")
+            if signed_out:
+                # The activation record still needs this profile for switch/restore.
+                item["canRemove"] = False
             if item["kind"] == "account":
                 aid = codex_account_id(row.get("accountID"))
                 if aid and counts[aid] == 1:
@@ -513,7 +548,8 @@ class DesktopAccounts:
 
     def _matches(self, state, active):
         return (_digest(active) == state["liveHash"] or
-                self._same_owner(active, state.get("owner")))
+                self._same_owner(active, state.get("owner")) or
+                (not state.get("api") and _signed_out(active)))
 
     def _cache(self, tx, pid, quota=None, plan=None):
         usage = tx.load(self.usage, {"entries": []})
@@ -602,9 +638,10 @@ class DesktopAccounts:
         owner = next((r for r in reg["accounts"] if active_identity and self._owner(r) == active_identity), None)
         if self._same_owner(initial_auth, active_identity):
             initial_auth = auth
+        signed_out = _signed_out(auth)
         if owner:
             tx.set(self._secret(owner), auth)
-        if not state and reg.get("activeAccountID"):
+        if not state and reg.get("activeAccountID") and not signed_out:
             _check(owner and owner["id"] == reg["activeAccountID"])
         if pid == "restore":
             _check(state, "missing")
@@ -617,7 +654,7 @@ class DesktopAccounts:
             return dict(id=pid, label="Codex", kind="restore")
 
         target = self._find(reg, pid)
-        _check(pid != reg.get("activeAccountID"), "active")
+        _check(pid != reg.get("activeAccountID") or (not target.get("apiProvider") and signed_out), "active")
         review = dict(id=pid, label=self._label(target), kind="account")
         key = None
         if target.get("apiProvider"):
@@ -625,6 +662,9 @@ class DesktopAccounts:
             review.update(kind="api", baseURL=target["apiBaseURL"], model=target.get("apiModel", ""))
             live = auth
         else:
+            # A file login replaces auth.json. Never overwrite an unrecognized
+            # credential, even before a profile has been selected in Aster.
+            _check(signed_out or active_identity is not None)
             live = auth if target is owner else self._credential(tx, target)
         configured, patch = _settings(original, target, key)
         try:
@@ -689,14 +729,25 @@ class DesktopAccounts:
         elif action == "review":
             self.approval = None
             snapshot = self._snapshot(reg)
+            source = next((r for r in reg["accounts"] if r["id"] == reg.get("activeAccountID")), None)
+            allow_sign_out = bool(pid != "restore" and source and not source.get("apiProvider")
+                                  and self._same_owner(tx.read(self.auth), self._owner(source)))
             review = self._switch(tx, reg, pid)
             token = secrets.token_urlsafe(32)
-            self.approval = pid, token, time.monotonic() + 120, tx.fingerprint()
+            self.approval = pid, token, time.monotonic() + 120, tx.fingerprint(), allow_sign_out
             return dict(snapshot, review=dict(review, confirmation=token))
         elif action == "switch":
             approval, self.approval = self.approval, None
             _check(approval and approval[0] == pid and approval[1] == req.get("confirmation")
                    and time.monotonic() <= approval[2], "confirmation")
             self._switch(tx, reg, pid)
-            _check(approval[3] == tx.fingerprint())
+            expected, allow_sign_out = approval[3:]
+            if allow_sign_out and _signed_out(tx.read(self.auth)):
+                # After sign-out the source is no longer a live owner, so the
+                # switch won't touch its saved file. Still check every reviewed
+                # file, including that copy, through the final atomic commit.
+                for path in expected:
+                    tx.read(path)
+                expected[self.auth] = _digest(tx.read(self.auth))
+            _check(expected == tx.fingerprint())
         return self._finish(tx, reg, restoring=pid == "restore")

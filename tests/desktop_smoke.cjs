@@ -95,6 +95,23 @@ async function checkQuota(context, url) {
   await page.clock.fastForward(19001); // First scheduled poll at +25 s.
   await second.filter({ hasText: '5h 99% · 7d 61%' }).waitFor();
   assert.deepEqual(polls.at(-1), { scope: 'all', opened: false });
+  // The manager stays open through a file sign-out. The selected profile
+  // can be activated again but must remain available for recovery.
+  const manager = page.locator('#asterManager');
+  const first = manager.locator('.am-profile').first();
+  const switchFirst = first.locator('[data-am-action=switch]');
+  await first.locator('.am-current').waitFor();
+  await manager.locator('[data-am-id=second][data-am-action=switch]').focus();
+  Object.assign(rows[0], { active: false, canRemove: false });
+  await page.clock.fastForward(25001);
+  await switchFirst.waitFor();
+  assert.equal(await first.locator('.am-current,[data-am-action=remove]').count(), 0);
+  assert.equal(await manager.locator('[data-am-id=second][data-am-action=remove]').count(), 1);
+  assert.equal(await manager.locator('[data-am-id=second][data-am-action=switch]:focus').count(), 1);
+  rows[0].active = true;
+  await page.clock.fastForward(25001);
+  await first.locator('.am-current').waitFor();
+  assert.equal(await switchFirst.count(), 0);
   await page.close();
 }
 

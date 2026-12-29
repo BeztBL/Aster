@@ -57,7 +57,7 @@
     // in the dialog that requested them, never in storage or a broadcast.
     if (!stopped && (serial === accountRead || !['list','pollQuota'].includes(input.action))) {
       window.updateAccounts?.({accounts: result.accounts, busy: result.busy});
-      if (managerList) window.AsterDesktopAccounts.updateQuotas(result.accounts);
+      if (managerList) window.AsterDesktopAccounts.updateList(result);
       if (result.accounts.some(a => a.refreshing)) followQuota();
     }
     if (['capture','save','rename','remove','switch','refresh'].includes(input.action) || result.login === 'complete') {

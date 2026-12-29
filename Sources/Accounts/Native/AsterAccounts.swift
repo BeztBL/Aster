@@ -40,7 +40,7 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
     }
 
     @objc public var isBusy: Bool {
-        model.reviewingSwitch || model.isMutating || model.isAddingAccount
+        review?.working == true || model.isMutating || model.isAddingAccount
     }
 
     @objc(startWithChangeHandler:)
@@ -88,8 +88,8 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
     }
 
     @objc public func refresh() {
-        guard changeHandler != nil, !isBusy else { return }
-        model.refreshQuotas(all: true, minimumAge: 0)
+        guard changeHandler != nil, !isBusy, !model.reviewingSwitch else { return }
+        model.refreshQuotas(all: true, minimumAge: 0, checkIdentity: true)
     }
 
     // The host ticks every 25s. A hidden dashboard needs only the active
@@ -97,9 +97,14 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
     @objc(pollQuotasVisible:picker:opened:)
     public func pollQuotas(visible: Bool, picker: Bool, opened: Bool) {
         guard changeHandler != nil, !isBusy else { return }
+        guard !model.reviewingSwitch else {
+            publish()
+            return
+        }
         let manageVisible = window?.isVisible == true && window?.isMiniaturized != true
         let all = picker || manageVisible
-        model.refreshQuotas(all: all, minimumAge: opened ? 5 : (all || visible ? 15 : 45))
+        model.refreshQuotas(all: all, minimumAge: opened ? 5 : (all || visible ? 15 : 45),
+                            checkIdentity: opened || all || visible)
         // Also re-evaluate expiration after sleep or a missed read.
         publish()
     }
@@ -124,6 +129,7 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
         panel.isMovableByWindowBackground = true
         panel.setContentSize(size)
         panel.center()
@@ -134,13 +140,15 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
     @objc public func manage() {
         guard changeHandler != nil else { return }
         NSApp.activate(ignoringOtherApps: true)
-        if model.reviewingSwitch {
+        if model.reviewingSwitch, review?.working == true || review?.phase == .review {
+            switchPanel?.orderFrontRegardless()
             switchPanel?.makeKeyAndOrderFront(nil)
             return
         }
         switchPanel?.close()
-        model.refreshQuotas(all: true)
+        model.refreshQuotas(all: true, checkIdentity: true)
         if let window {
+            window.orderFrontRegardless()
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -198,8 +206,10 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
             self.switchPanel?.close()
         }
         let panel = panel(content, title: model.text("switch"), size: NSSize(width: 522, height: 383), resizable: false)
+        panel.level = .floating
         switchPanel = panel
         NSApp.activate(ignoringOtherApps: true)
+        panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
     }
 

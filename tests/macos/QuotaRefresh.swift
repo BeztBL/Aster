@@ -189,5 +189,51 @@ private struct QuotaRefresh {
         try check(await client.reads.count == 7, "Forced refresh omitted a subscription or included an API")
         try check(await client.sideEffects.isEmpty, "Quota polling triggered billing, login or credit consumption")
         print("PASS  Forced retry, API exclusion and read-only behavior with auto-reset enabled")
+
+        let active = home.appending(path: "auth.json")
+        let registry = base.appending(path: "accounts.json")
+        let originalRegistry = try Data(contentsOf: registry)
+        let originalLogin = try Data(contentsOf: active)
+        try files.removeItem(at: active)
+        controller.refreshQuotas(all: false, minimumAge: 0, checkIdentity: true)
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.activeAccountID == nil && controller.activeIdentityConfirmed, "Missed sign-out on open")
+        try check(await client.reads.count == 7, "Signed-out dashboard read an inactive quota")
+        try Data(#"{"tokens":{"other":null}}"#.utf8).write(to: active)
+        controller.refreshQuotas(all: false, minimumAge: 0, checkIdentity: true)
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.activeAccountID == nil && !controller.activeIdentityConfirmed, "Unknown login shown as signed out")
+        try Data(#"{"tokens":{"account_id":"fixture-new"}}"#.utf8).write(to: active)
+        controller.refreshQuotas(all: false, minimumAge: 0, checkIdentity: true)
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.accounts.count == 4 && !controller.activeIdentityConfirmed, "Panel imported a new profile")
+        try originalLogin.write(to: active)
+        controller.refreshQuotas(all: false, minimumAge: 0, checkIdentity: true)
+        controller.refreshQuotas(all: true, checkIdentity: true)
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.activeAccountID == first && controller.activeIdentityConfirmed, "Missed sign-in on reopen")
+        try check(await client.reads.count == 10, "Concurrent opens lost the forced or all-profile request")
+        try check(try Data(contentsOf: registry) == originalRegistry, "Foreground identity reads changed the registry")
+        try check(await client.sideEffects.isEmpty, "Foreground check triggered unrelated work")
+        print("PASS  Foreground sign-out, unknown login, reopen and merged read-only checks")
+
+        await client.hold([third], failing: third)
+        controller.refreshWeeklyUsage()
+        for _ in 0..<200 {
+            if await client.reads.count >= 13 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try check(controller.refreshingQuotaIDs.contains(third), "Weekly refresh was not in flight")
+        try files.removeItem(at: active)
+        controller.refreshQuotas(all: false, checkIdentity: true)
+        for _ in 0..<200 {
+            if controller.activeAccountID == nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try check(controller.activeAccountID == nil && controller.activeIdentityConfirmed, "Slow weekly read blocked sign-out")
+        await client.release([third])
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.activeAccountID == nil, "Completed quota read restored a stale selection")
+        print("PASS  A slow background quota read cannot hide a sign-out")
     }
 }

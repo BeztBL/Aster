@@ -2,7 +2,7 @@
 
 # Codex account switching checks
 
-These four scenarios cover history filters, cancellation, failed writes and usage attribution. They use sample data or temporary directories and require no live sign-in. Each link points to a fixed version of the test.
+These five scenarios cover history filters, cancellation, failed writes, usage attribution and switching after sign-out. They use sample data or temporary directories and require no live sign-in. Each link points to a fixed version of the test.
 
 ## 1. Does filtering history change the active account?
 
@@ -48,3 +48,11 @@ python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
 node tests/desktop_smoke.cjs
 node tests/dashboard_smoke.cjs
 ```
+
+## 5. Can I switch after Codex signs out?
+
+**Try it.** Start with a saved test subscription and review a switch to a second profile. Remove the simulated login file before confirming. Repeat with an empty sign-out record, then with a different login or a manually entered API key.
+
+**Expected.** The first two cases allow the confirmed switch and preserve the saved source profile. A different login or a manual key interrupts the switch and stays intact.
+
+[macOS lifecycle](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/macos/AccountLifecycle.swift) · [Windows and Linux](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/test_desktop_accounts.py)

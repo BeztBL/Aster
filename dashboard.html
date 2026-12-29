@@ -1124,7 +1124,8 @@
       const range = rangeValues(scope);
       const activity = scope.activity || {};
       const at = validEventTime(activity.lastAt) ? activity.lastAt : 0;
-      return { acct, range, activity, at, amount: num(range[field]), selected: acct.key === CURRENT_CODEX_ACCOUNT };
+      const isActive = window.AsterControls?.isActive(acct) ?? acct.isActive;
+      return { acct: {...acct, isActive}, range, activity, at, amount: num(range[field]), selected: acct.key === CURRENT_CODEX_ACCOUNT };
     }).filter(x => x.at || x.selected || num(x.range.totalTokens) || x.amount || x.acct.kind !== 'profile');
     const latestAt = items.reduce((max, x) => Math.max(max, x.at), 0);
     const latest = items.filter(x => x.at && x.at === latestAt);

@@ -2,7 +2,7 @@
 
 # Codex 账号切换验收用例
 
-以下四个场景分别检查历史筛选、取消切换、写入失败和会话计量。用例使用模拟数据或临时目录，不需要登录真实账号。点击链接可直接查看对应版本的测试代码。
+以下五个场景分别检查历史筛选、取消切换、写入失败、会话计量及退出登录后的切换。用例使用模拟数据或临时目录，不需要登录真实账号。点击链接可直接查看对应版本的测试代码。
 
 ## 1. 查看另一个账号的用量，会切换当前账号吗？
 
@@ -48,3 +48,11 @@ python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
 node tests/desktop_smoke.cjs
 node tests/dashboard_smoke.cjs
 ```
+
+## 5. 确认切换时，原订阅退出了登录怎么办？
+
+**操作**　用模拟订阅打开切换到另一配置的确认框。在确认前移除模拟登录文件，再分别用空登录记录、其他账号的登录信息和手填 API 密钥重复测试。
+
+**预期**　前两种情况可在确认后切换，原订阅的已保存副本仍在。若换成其他账号或手填密钥，本次切换会停止，现有登录文件保持不变。
+
+[macOS 账号测试](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/macos/AccountLifecycle.swift) · [Windows 和 Linux 测试](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/test_desktop_accounts.py)

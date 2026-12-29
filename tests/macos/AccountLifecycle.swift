@@ -118,6 +118,77 @@ private struct AccountLifecycle {
                       "Wrong provider progress order")
             try await verify(first)
             print("PASS  Provider failure reported, desktop reopened, original account retained")
+
+            // Missing or empty login fields are distinct from an unreadable or unfamiliar format.
+            for placeholder in [
+                #"{}"#, #"{"tokens":{}}"#,
+                #"{"auth_mode":"chatgpt","last_refresh":null,"OPENAI_API_KEY":" ","tokens":null}"#,
+                #"{"tokens":{"account_id":null,"id_token":" ","access_token":"","refresh_token":null}}"#
+            ] {
+                try Data(placeholder.utf8).write(to: active)
+                try check(await !store.activeCredentialExists(), "Empty login incorrectly marked in use")
+                try check(try await store.syncActiveCredential().activeAccountID == nil, "Empty login kept an active ID")
+            }
+            try identity("first").write(to: active)
+            _ = try await store.syncActiveCredential()
+            for sample in [
+                #"[]"#, #"{"#, #"{"future":null}"#, #"{"tokens":{"unexpected":""}}"#,
+                #"{"tokens":{"refresh_token":"fixture"}}"#, #"{"tokens":false}"#, #"{"OPENAI_API_KEY":1}"#,
+                #"{"last_refresh":{}}"#, #"{"auth_mode":false}"#,
+                #"{"OPENAI_API_KEY":"fixture","tokens":{"account_id":"fixture-first"}}"#
+            ] {
+                let bytes = Data(sample.utf8)
+                try bytes.write(to: active)
+                try check(await store.activeCredentialExists(), "Unrecognized login treated as signed out")
+                do {
+                    _ = try await store.syncActiveCredential()
+                    throw CheckFailure(message: "Unrecognized login was accepted")
+                } catch CodexClientError.identityUnavailable {}
+                try check(try Data(contentsOf: active) == bytes, "Changed unrecognized login")
+                try check(try await store.loadRegistry().activeAccountID == first.id, "Invalid login changed registry")
+            }
+            try identity("first").write(to: active)
+            print("PASS  Empty login placeholders recognized, unrecognized formats left intact")
+
+            // Expired GPT session: Codex logs out (removing or clearing auth.json) before Aster's 5-minute poll.
+            struct StubClient: AccountClient {
+                func readIdentity(profileHome: URL) async throws -> AccountIdentity {
+                    try await CredentialIdentity().readIdentity(profileHome: profileHome)
+                }
+                func readWeeklyUsage(profileHome: URL) async throws -> WeeklyUsage {
+                    WeeklyUsage(remainingPercent: 50, resetsAt: Date().addingTimeInterval(3600))
+                }
+                func login(profileHome: URL) async throws -> AccountIdentity {
+                    throw CodexClientError.identityUnavailable
+                }
+                func consumeResetCredit(profileHome: URL, creditID: String, idempotencyKey: String) async throws -> ResetCreditOutcome {
+                    .noCredit
+                }
+            }
+            let controller = AccountController(store: store, codex: StubClient(), switchService: service)
+            await controller.start()
+            try check(controller.activeAccountID == first.id && controller.activeIdentityConfirmed, "Controller did not load active account")
+            try files.removeItem(at: active)
+            await controller.switchAccount(to: second.id)
+            try check(controller.visibleError == nil && controller.activeAccountID == second.id && controller.activeIdentityConfirmed,
+                      "Switch failed after active GPT account expired and signed out")
+            try await verify(second)
+            await controller.waitForWeeklyUsageRefresh()
+
+            // Codex leaves a signed-out placeholder auth.json with null/empty tokens.
+            try Data("{\"OPENAI_API_KEY\":null,\"tokens\":null}".utf8).write(to: active)
+            await controller.switchAccount(to: first.id)
+            try check(controller.visibleError == nil && controller.activeAccountID == first.id && controller.activeIdentityConfirmed,
+                      "Switch failed when Codex left a signed-out placeholder auth.json")
+            try await verify(first)
+            await controller.waitForWeeklyUsageRefresh()
+
+            // A manual OPENAI_API_KEY in auth.json must still be protected from silent overwrite.
+            try Data("{\"OPENAI_API_KEY\":\"sk-manual-key\",\"tokens\":null}".utf8).write(to: active)
+            await controller.switchAccount(to: second.id)
+            try check(controller.visibleError != nil && !controller.activeIdentityConfirmed,
+                      "Untracked manual API key in auth.json was not protected")
+            print("PASS  Expired/logged-out GPT account still switches cleanly while untracked keys stay protected")
         }
     }
 }

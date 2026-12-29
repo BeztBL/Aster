@@ -66,6 +66,8 @@ All three platforms check about every 25 seconds while the dashboard is visible.
 2. Open the Codex account menu, check remaining quotas and choose **Switch** next to the target. Verify the account or API address in the confirmation dialog. Codex can send your key and request contents to the selected provider.
 3. Confirm the switch. On macOS, Aster coordinates a Codex Desktop restart. On Windows and Linux, reopen your clients manually. Verify the active account before starting a new task.
 
+If Codex signs you out, choose another saved account or API and confirm. An expired subscription still requires renewal. If someone signs in to a different account while you are reviewing the switch, reopen the menu and check the current account. On macOS, reopen **Manage accounts** to bring a pending confirmation to the front in full screen.
+
 To return to your earlier settings on Windows and Linux, close the clients and select **Manage accounts → Restore original settings**. Restore them before moving your Codex home or removing Aster data.
 
 See the [account switching checks](account-checks.md) for cancellation, failed writes and usage split across accounts.
