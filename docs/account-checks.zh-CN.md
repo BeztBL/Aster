@@ -2,7 +2,7 @@
 
 # Codex 账号切换验收用例
 
-以下五个场景分别检查历史筛选、取消切换、写入失败、会话计量及退出登录后的切换。用例使用模拟数据或临时目录，不需要登录真实账号。点击链接可直接查看对应版本的测试代码。
+以下七个场景检查历史筛选、取消切换、写入失败、会话计量、退出登录后的切换、套餐显示和配置变化。用例使用模拟数据或临时目录，不需要登录真实账号。点击链接可直接查看对应版本的测试代码。
 
 ## 1. 查看另一个账号的用量，会切换当前账号吗？
 
@@ -38,17 +38,6 @@ macOS 原生界面有[单独的测试](https://github.com/BeztBL/Aster/blob/7ce9
 
 [会话归属测试](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/test_codex_attribution.py#L256-L266)还检查了其中 20 Token 标记为推定归属。实际日志可能缺少账号信息，可在「使用明细」核对归属依据。
 
-## 在本地复核
-
-在仓库根目录运行以下命令。桌面端和看板用例需要 Node.js、Playwright 和 Chromium。可用 `CHROME_PATH` 指定浏览器，macOS 原生测试另见[开发指南](../CONTRIBUTING.md#aster-account-changes)。
-
-```sh
-python3 -m unittest discover -s tests -p 'test_desktop_accounts.py'
-python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
-node tests/desktop_smoke.cjs
-node tests/dashboard_smoke.cjs
-```
-
 ## 5. 确认切换时，原订阅退出了登录怎么办？
 
 **操作**　用模拟订阅打开切换到另一配置的确认框。在确认前移除模拟登录文件，再分别用空登录记录、其他账号的登录信息和手填 API 密钥重复测试。
@@ -56,3 +45,23 @@ node tests/dashboard_smoke.cjs
 **预期**　前两种情况可在确认后切换，原订阅的已保存副本仍在。若换成其他账号或手填密钥，本次切换会停止，现有登录文件保持不变。
 
 [macOS 账号测试](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/macos/AccountLifecycle.swift) · [Windows 和 Linux 测试](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/test_desktop_accounts.py)
+
+## 6. 套餐和额度能否分开更新？
+
+将一个测试订阅的套餐设为 `prolite`，另一个设为 `plus`，再让其中一次套餐读取超时。应分别显示 Pro100 和 Plus，已成功读取的额度仍会保留。API 配置不应显示订阅额度。[额度与超时测试](../tests/test_desktop_codex.py) · [原生界面测试](../tests/macos/AccountWindows.swift)
+
+## 7. 修改其他设置后能否切换？
+
+在模拟配置的 Aster 标记后插入 `notify`，再改用 Windows 换行符。切换时应保留该项。更改托管服务地址、密钥或模型后再次切换，应报告冲突并保留现场。[配置恢复测试](../tests/test_desktop_accounts.py) · [Windows 重启测试](../tests/test_windows_restart.py)
+
+## 在本地复核
+
+在仓库根目录运行以下命令。桌面端和看板用例需要 Node.js、Playwright 和 Chromium。可用 `CHROME_PATH` 指定浏览器，macOS 原生测试另见[开发指南](../CONTRIBUTING.md#aster-account-changes)。
+
+```sh
+python3 -m unittest discover -s tests -p 'test_desktop*.py'
+python3 -m unittest discover -s tests -p 'test_windows*.py'
+python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
+node tests/desktop_smoke.cjs
+node tests/dashboard_smoke.cjs
+```

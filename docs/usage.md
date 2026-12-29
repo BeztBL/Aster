@@ -54,6 +54,8 @@ Open **Codex → Manage accounts → Add account** at the top of either dashboar
 
 ### Check remaining quota
 
+The badge beside the account name reflects the plan reported by the service. Aster displays `prolite` as **Pro100** and `pro` as **Pro**. Unrecognized plans may show **Plan**. Privacy mode hides plan names. A badge never changes your monthly fee settings.
+
 Opening the dashboard checks the current subscription’s five-hour and weekly limits. Open the account picker or management list to check all subscriptions independently. Custom API profiles are excluded. Select **Refresh quotas** in the picker to retry.
 
 The timestamp shows the last successful read. If one account shows **Failed**, the others can still update. Once a reset time passes, that window shows a dash until it refreshes. The other window remains visible if still valid. Checking quotas leaves your active account and reset credits unchanged.
@@ -62,15 +64,21 @@ All three platforms check about every 25 seconds while the dashboard is visible.
 
 ### Switch safely
 
-1. Finish or stop active tasks. On Windows and Linux, close the clients using the same Codex home directory.
+1. Finish or stop active tasks. Close other clients sharing the Codex home. If the confirmation button does not offer a restart, quit the desktop app too.
 2. Open the Codex account menu, check remaining quotas and choose **Switch** next to the target. Verify the account or API address in the confirmation dialog. Codex can send your key and request contents to the selected provider.
-3. Confirm the switch. On macOS, Aster coordinates a Codex Desktop restart. On Windows and Linux, reopen your clients manually. Verify the active account before starting a new task.
+3. Confirm the switch. On macOS, Aster coordinates a Codex Desktop restart. On Windows, **Switch and restart** attempts to reopen the supported desktop app. Otherwise, including on Linux, reopen clients manually. Verify the active account before starting a new task.
 
 If Codex signs you out, choose another saved account or API and confirm. An expired subscription still requires renewal. If someone signs in to a different account while you are reviewing the switch, reopen the menu and check the current account. On macOS, reopen **Manage accounts** to bring a pending confirmation to the front in full screen.
 
 To return to your earlier settings on Windows and Linux, close the clients and select **Manage accounts → Restore original settings**. Restore them before moving your Codex home or removing Aster data.
 
 See the [account switching checks](account-checks.md) for cancellation, failed writes and usage split across accounts.
+
+### Troubleshoot a 401 or a quota timeout
+
+- **Only older chats fail.** Start a new chat and check its provider. Existing conversations can retain their original provider. Aster leaves conversation history untouched.
+- **New chats fail too.** Verify the selected account, endpoint and sign-in or API key. A configuration conflict can mean another client changed the provider, model or key. Keep your recovery copy.
+- **Quota checks time out.** Check the Codex CLI and network connection. On Windows and Linux the isolated sign-in and quota processes honor an explicit `respect_system_proxy` preference. A slow plan lookup can time out without discarding a valid quota reading.
 
 ## Customize the compact window
 

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import threading
+import time
 
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
@@ -47,6 +48,24 @@ def start_windows_tray(on_open, on_report, on_quit, tooltip="Aster - AI Usage Hu
     )
     thread.start()
     return thread
+
+
+def _tray_open_clicks(double_click_ms):
+    # Explorer can emit UP, DBLCLK and UP for the same gesture. Open on the
+    # first release without delaying single clicks or debouncing menu commands.
+    last = None
+
+    def accept(message):
+        nonlocal last
+        if message not in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+            return False
+        now = time.monotonic()
+        if last is not None and (now - last) * 1000 <= double_click_ms:
+            return False
+        last = now
+        return True
+
+    return accept
 
 
 def _run_win32_tray(on_open, on_report, on_quit, tooltip):
@@ -129,9 +148,11 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
         user32.TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None)
         user32.DestroyMenu(menu)
 
+    open_click = _tray_open_clicks(user32.GetDoubleClickTime())
+
     def wnd_proc(hwnd, msg, wparam, lparam):
         if msg == WM_TRAYICON:
-            if lparam in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+            if open_click(lparam):
                 threading.Thread(target=on_open, daemon=True).start()
             elif lparam == WM_RBUTTONUP:
                 show_menu(hwnd)

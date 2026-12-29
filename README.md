@@ -1,45 +1,49 @@
 <p align="center">
-  <img src="assets/app.png" width="76" height="76" alt="">
+  <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster</h1>
+<h1 align="center">Aster 2.0</h1>
+
+<p align="center"><strong>Track AI coding usage, estimate API costs and manage Codex accounts and quotas on your desktop.</strong></p>
 
 <p align="center">
-  <strong>Track AI coding usage, compare subscription fees with API costs, and switch Codex accounts.</strong><br>
-  macOS · Windows · Linux
+  <strong>English</strong> · <a href="https://github.com/BeztBL/Aster/blob/main/README.zh-CN.md">简体中文</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/blob/main/docs/installation.md">Installation</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/blob/main/docs/usage.md">User guide</a>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="https://github.com/BeztBL/Aster/blob/main/README.zh-CN.md">简体中文</a>
-  &nbsp; | &nbsp; <a href="#install"><strong>Download</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/BeztBL/Aster/blob/main/docs/installation.md">Installation</a>
-  &nbsp; · &nbsp; <a href="https://github.com/BeztBL/Aster/blob/main/docs/usage.md">User guide</a>
+  <strong>Download</strong> &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip">macOS</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip">Windows</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz">Linux</a> &nbsp; · &nbsp;
+  <a href="#install">Requirements</a>
 </p>
 
-Aster reads the usage records already on your computer. **You can open the dashboard without adding an account.** See which models and sessions use the most tokens and what the same usage would cost at API rates.
+![Aster with a token usage chart and estimated API cost on the left, Pro100 quotas and usage by tool on the right.](docs/images/v2/dashboard.en.jpg)
 
-![Aster dashboard showing token usage over time, estimated API costs, and a breakdown by model](assets/preview.png)
+<p align="center"><sub>Sample data. The $39.42 API value for 2.42 million tokens is an estimate. Check your invoice for actual charges.</sub></p>
 
-*Sample data. The $29.97 shown for 13.54 million tokens is an estimate. Check your provider’s invoice for actual charges.*
+## Find the session behind a spike
 
-## What you can do
+**No sign-in is needed to view usage.** Aster reads local Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness records. You can also import an xAI billing CSV. Pick a time range and filter by model, conversation or account. Filtering history leaves your active login unchanged.
 
-- **See six sources in one place.** Aster reads local logs from Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness. Import an xAI billing CSV for the sixth source.
-- **Compare plans.** Enter your monthly fee to compare it with the estimated API cost of that month’s usage. Adjust a single month if your plan changed.
-- **Manage Codex accounts.** Check remaining quotas and switch between subscriptions and custom API endpoints. Filtering past usage leaves your active account unchanged.
-- **Check quota freshness.** Opening the dashboard checks the active subscription. The account list checks each subscription’s five-hour and weekly limits independently. Failed reads are marked and expired percentages are hidden. Custom API profiles are excluded.
-- **Investigate a spike.** Pick a time range, then narrow the view by model, conversation or Codex account. Usage records stay on your device.
+On Windows and Linux, resize the new home view to see trends, your current account and usage by tool side by side. Keep it narrow for a quick quota check. On macOS, use the native menu bar panel.
+
+## Check quota before switching
+
+Open the account picker to compare plans and remaining five-hour and weekly quotas. Each subscription refreshes independently. Aster shows the last successful read and hides expired values. Custom API profiles use a URL and key and are excluded from subscription checks.
 
 <p align="center">
-  <img src="assets/compact.png" width="39%" alt="Compact window showing recent activity and subscription comparisons">
-  &nbsp;&nbsp;
-  <img src="assets/codex-accounts.png" width="39%" alt="Codex account picker with remaining quotas and example API profiles">
+  <img src="docs/images/v2/compact.en.jpg" width="47%" alt="Compact dashboard with account quotas">
+  &nbsp;
+  <img src="docs/images/v2/accounts.en.jpg" width="47%" alt="Sample Codex accounts with plans and reset times">
 </p>
-<p align="center"><sub>Compact dashboard and account picker with sample accounts.</sub></p>
 
 <a id="install"></a>
 
-## Download Aster
+## Download Aster 2.0
 
 | Platform | Latest release | Run after extracting |
 | --- | --- | --- |
@@ -48,9 +52,11 @@ Aster reads the usage records already on your computer. **You can open the dashb
 | Linux · x86_64 and ARM64 | [Aster for Linux](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
 | macOS 13+ · Dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
-On macOS 14 or later, choose **Aster** for account switching. Both Mac builds are locally signed and have not been notarized by Apple. Quit any previous version before upgrading. Your existing AI Usage Hub ledger is reused.
+Both Mac builds are locally signed and have not been notarized by Apple. Quit any previous version before upgrading. Your existing AI Usage Hub ledger is reused.
 
 The dashboard requires Python 3.9+. For Windows and Linux, use Python 3.11+ or install `tomli` on 3.9–3.10 to edit existing Codex settings. Browser sign-in and quota refresh require an available Codex CLI.
+
+Save your work and verify the destination before switching. Windows offers **Switch and restart** when it detects the supported Codex desktop app and optional `pywin32`. Follow the confirmation dialog if a manual restart is needed.
 
 [Installation and troubleshooting](https://github.com/BeztBL/Aster/blob/main/docs/installation.md) · [SHA-256 checksums](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt) · [Release notes](https://github.com/BeztBL/Aster/releases/latest)
 

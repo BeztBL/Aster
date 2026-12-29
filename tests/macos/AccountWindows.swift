@@ -28,7 +28,11 @@ private enum AccountWindows {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let model = try await AccountFixture.make(in: folder)
         let personal = model.accounts[0]
-        guard model.profileLabel(personal) == "Personal" else { throw Failure.behavior }
+        guard model.profileLabel(personal) == "Personal", model.plan(personal) == "Plus",
+              model.plan(model.accounts[1]) == "Pro100",
+              AccountLabels.plan("Pro") == "Pro", AccountLabels.plan("proMax") == "Pro Max",
+              AccountLabels.plan(" Pro_Lite ") == "Pro100", AccountLabels.plan("unknown").isEmpty
+        else { throw Failure.behavior }
         let first = model.activeAccountID
         let review = SwitchReview(model: model, target: personal)
         let api = SwitchReview(model: model, target: model.accounts[3])
@@ -52,7 +56,8 @@ private enum AccountWindows {
         try await snapshot("review", 522, 383, dialog(review))
         try await snapshot("provider", 522, 383, dialog(api))
         model.privateLabels = true
-        guard !model.profileLabel(personal).contains("Personal"), model.plan(personal) != "Plus" else { throw Failure.behavior }
+        guard !model.profileLabel(personal).contains("Personal"), model.plan(personal) != "Plus",
+              model.plan(model.accounts[1]) != "Pro100" else { throw Failure.behavior }
         try await snapshot("private", 522, 383, dialog(review))
         model.privateLabels = false
         guard review.phase == .review, model.activeAccountID == first else { throw Failure.behavior }

@@ -28,7 +28,7 @@ def usage(include_explorer=False, total_from="", **kwargs):
     return result
 
 with tempfile.TemporaryDirectory() as root:
-    os.environ.update(AI_USAGE_HUB_DATA_DIR=root, CODEX_HOME=os.path.join(root, "fake-home"), AI_USAGE_HUB_OFFLINE="1")
+    os.environ.update(AI_USAGE_HUB_DATA_DIR=root, CODEX_HOME=os.path.join(root, "fake-home"), AI_USAGE_HUB_OFFLINE="1", AI_USAGE_HUB_MANUAL_RESTART="1")
     home = Path(os.environ["CODEX_HOME"])
     home.mkdir()
     config, auth = home / "config.toml", home / "auth.json"
@@ -64,7 +64,7 @@ async function checkQuota(context, url) {
   await page.clock.install({ time: new Date((now - 60) * 1000) });
   await page.clock.pauseAt(new Date(now * 1000));
   const rows = [
-    { id: 'first', kind: 'account', active: true, label: 'One', five: 72, week: 83,
+    { id: 'first', kind: 'account', active: true, label: 'One', plan: 'Pro100', five: 72, week: 83,
       reset5: now + 600, reset7: now + 86400, fetchedAt: now },
     { id: 'second', kind: 'account', active: false, label: 'Two', five: null, week: null }
   ];
@@ -81,13 +81,31 @@ async function checkQuota(context, url) {
   await page.goto(url);
   await page.locator('#asterIdentity').getByText('72%').waitFor();
   assert.deepEqual(polls.at(-1), { scope: 'active', opened: true });
+  assert.equal(await page.locator('#asterIdentity .as-type').innerText(), 'Pro100');
+  // The usage chart and the account details should occupy separate columns
+  // in a maximized window, then stack again on a small laptop or at high DPI.
+  for (const width of [1366, 900, 488, 320]) {
+    await page.setViewportSize({width, height: 620});
+    await page.locator('body.ready').waitFor();
+    const layout = await page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const account = box('#asterIdentity'), plot = box('.hero');
+      return {split: plot.right <= account.left, stacked: account.bottom <= plot.top,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth};
+    });
+    assert.equal(layout.overflow, false, 'page overflow at ' + width);
+    assert(width >= 900 ? layout.split : layout.stacked, 'unexpected dashboard layout at ' + width);
+  }
+  await page.setViewportSize({width: 488, height: 720});
   await page.click('#asterIdentity');
   await page.locator('#asList .as-item').nth(1).getByText('37%').waitFor();
   assert.deepEqual(polls.at(-1), { scope: 'all', opened: true });
+  assert.equal(await page.locator('#asList .as-type').first().innerText(), 'Pro100');
   next.five = 36; // Distinguish the manager's poll from the list response.
   await page.click('#asManage');
   const second = page.locator('#asterManager .am-quota').nth(1);
   await second.filter({ hasText: '5h 36%' }).waitFor();
+  assert.match(await page.locator('#asterManager .am-account').first().innerText(), /Pro100/);
   await page.clock.fastForward(6000);
   assert.match(await second.textContent(), /5h — · 7d 61%/);
   assert.match(await page.locator('#asterManager .am-quota').first().textContent(), /5h 72% · 7d 83%/);
@@ -152,8 +170,7 @@ async function check(browser) {
       await page.click('#asterIdentity');
       await page.click('#asManage');
     };
-    await manage(compact);
-    await action(compact, 'add');
+    await manage(compact); // Empty picker opens the add screen directly.
     await action(compact, 'api');
     const form = compact.locator('#asterManager');
     const key = form.locator('[name=key]');

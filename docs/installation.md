@@ -47,9 +47,15 @@ Both builds are ad hoc signed and have not been notarized by Apple. If macOS blo
 
 If needed, install Python with `winget install Python.Python.3.12`. Double-click `Install_AIUsageHub_Windows.bat` in the extracted folder. The installer creates desktop and Start menu shortcuts. Click the system tray icon for the compact view, then choose the full dashboard or customization settings. Aster uses an Edge or Chrome app window when available and falls back to your default browser.
 
+**Automatic restart is optional on Windows.** With the default Codex home, a supported Store installation and `pywin32` available to Aster’s Python, the confirmation button offers **Switch and restart**. Manual switching works without those components. Set `AI_USAGE_HUB_MANUAL_RESTART=1` before launch to always restart manually.
+
+A previous installation from a packaged Codex session may be in its LocalCache. Check the shortcut’s **Start in** directory. The parent of `program` is your data directory. If you have multiple installations, set `AI_USAGE_HUB_DATA_DIR` to the one you want to keep before upgrading.
+
 ### Linux
 
 Open a terminal in the extracted `Aster-Linux` folder and run `sh install.sh`. This creates a desktop launcher and opens the local dashboard in a browser. To install without opening the dashboard, run `sh install.sh --no-launch`.
+
+The launcher remembers the Python executable and data directory chosen during installation. On Wayland and X11, Aster tries a standalone window when a supported Chrome, Chromium, Edge or Brave installation is the default. Optional GDK 3 bindings let it size the window to the available work area. Other browsers use the standard desktop launcher. An explicit `BROWSER` setting takes precedence.
 
 ## Troubleshooting
 

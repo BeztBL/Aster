@@ -19,7 +19,7 @@ async function check(browser, compact, lang) {
   await page.goto(pathToFileURL(path.resolve(__dirname, '../..',file)).href);
   await page.evaluate(lang => {
     window.snapshot = { busy:false, accounts:[
-      { id:'one', kind:'account', label:'Demo', active:true, five:0, week:64, plan:'Plus' },
+      { id:'one', kind:'account', label:'Demo', active:true, five:0, week:64, plan:'Pro100' },
       { id:'two', kind:'api', label:'<b>Lab</b>', active:false, five:null, week:null },
     ]};
     window.updateAccounts(snapshot);
@@ -31,8 +31,10 @@ async function check(browser, compact, lang) {
   },lang);
   const toggle = page.locator('#asterIdentity');
   assert(!((await toggle.innerText()).includes('Demo')));
+  assert.equal(await toggle.locator('.as-type').count(),0);
   await page.evaluate(() => { payload.privacyMode = false; redraw(); });
   assert.match(await toggle.innerText(), /Demo/);
+  assert.equal(await toggle.locator('.as-type').innerText(),'Pro100');
   assert.match(await toggle.innerText(), /0%/);
   await page.evaluate(()=>window.updateAccounts({...snapshot, showFiveHour:false}));
   assert.equal(await toggle.locator('.as-quota').count(),1);
@@ -97,6 +99,8 @@ async function check(browser, compact, lang) {
   await toggle.click();
   const items = page.locator('#asList .as-item');
   assert.equal(await items.count(),9);
+  assert.equal(await items.first().locator('.as-type').innerText(),'Pro100');
+  assert.equal(await items.nth(2).locator('.as-type').innerText(),'API');
   assert.equal(await page.locator('.as-name b').count(),0);
   assert.match(await items.nth(1).innerText(), /刷新失败|Failed/);
   assert.match(await items.nth(1).innerText(), /81%/);

@@ -7,12 +7,13 @@ from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import threading
 import time
 
-from desktop_accounts import AccountError, DesktopAccounts
+from desktop_accounts import AccountError, DesktopAccounts, plan_type
 
 
 def codex_executable():
@@ -28,32 +29,42 @@ def codex_executable():
             directories.append(Path.home() / ".local/bin")
         candidates = []
         for directory in directories:
-            if not directory.is_absolute():
+            if not directory.is_absolute() or not os.path.isdir(directory):
                 continue
             candidates.append(directory / executable)
             # Resolve the native executable installed by the official npm packages.
             # Running the shim would leave a child process alive on login cancellation.
-            if windows and (directory / "codex.cmd").is_file():
+            if windows and os.path.isfile(directory / "codex.cmd"):
                 npm = directory / "node_modules/@openai"
                 for layout in ("codex/vendor", "codex-win32-*/vendor",
                                "codex/node_modules/@openai/codex-win32-*/vendor"):
-                    candidates.extend(npm.glob(layout + "/*-pc-windows-msvc/codex/codex.exe"))
+                    try:
+                        for subfolder in ("codex", "bin"):
+                            candidates.extend(npm.glob(layout + f"/*-pc-windows-msvc/{subfolder}/codex.exe"))
+                    except OSError:
+                        # PATH can contain an offline share or a locked drive.
+                        continue
         if windows and os.environ.get("LOCALAPPDATA"):
             apps = Path(os.environ["LOCALAPPDATA"]) / "OpenAI/Codex/bin"
-            candidates.extend(sorted(apps.glob("*/codex.exe"), key=lambda p: p.stat().st_mtime, reverse=True))
+            try:
+                candidates.extend(sorted(apps.glob("*/codex.exe"), key=lambda p: p.stat().st_mtime, reverse=True))
+            except OSError:
+                pass
     for candidate in candidates:
-        if (candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK)
+        if (candidate.is_absolute() and os.path.isfile(candidate) and os.access(candidate, os.X_OK)
                 and (not windows or candidate.suffix.lower() == ".exe")):
             return str(candidate)
     raise AccountError("cli_missing")
 
 
-def _start(executable, home, login=False):
+def _start(executable, home, login=False, system_proxy=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("OPENAI_", "CODEX_", "CHATGPT_", "AI_USAGE_HUB_"))}
     env["CODEX_HOME"] = str(home)
-    (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n',
-                                      encoding="utf-8")
+    config = 'cli_auth_credentials_store = "file"\n[analytics]\nenabled = false\n'
+    if isinstance(system_proxy, bool):
+        config += "[features]\nrespect_system_proxy = " + ("true" if system_proxy else "false") + "\n"
+    (home / "config.toml").write_text(config, encoding="utf-8")
     args = ["login"] if login else ["app-server", "--listen", "stdio://"]
     stream = subprocess.DEVNULL if login else subprocess.PIPE
     return subprocess.Popen([executable, *args], cwd=home, env=env, stdin=stream, stdout=stream,
@@ -62,9 +73,18 @@ def _start(executable, home, login=False):
 
 
 def _stop(process):
-    if process.poll() is None:
-        process.kill()
-        process.wait(timeout=5)
+    if process.returncode is not None:
+        return
+    try:
+        # A Linux npm launcher can leave a native child holding our stdout
+        # pipe. Only target the private session created in _start above.
+        if os.name == "posix" and os.getsid(process.pid) == process.pid:
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=5)
 
 
 def _write(process, message):
@@ -97,28 +117,57 @@ def _codex_limits(result):
     # CLIs may omit limitId or only provide the legacy rateLimits bucket.
     by_id = result.get("rateLimitsByLimitId")
     primary = by_id.get("codex") if isinstance(by_id, dict) else None
-    for bucket in (primary, result.get("rateLimits")):
+    legacy = result.get("rateLimits")
+    for bucket in (primary, legacy):
         if DesktopAccounts.quota_windows(bucket):
+            # Some versions put planType only on the single-bucket view.
+            # Never borrow a plan from a model-specific limit.
+            if (bucket is primary and not plan_type(bucket.get("planType"))
+                    and isinstance(legacy, dict) and legacy.get("limitId") in (None, "", "codex")):
+                plan = plan_type(legacy.get("planType"))
+                if plan:
+                    return dict(bucket, planType=plan)
             return bucket
     raise AccountError("quota_unavailable")
 
 
-def _quota(executable, auth):
+def _account_plan(process):
+    # The quota snapshot can omit planType. Reuse the same isolated CLI
+    # session without requesting a login refresh. An unresponsive optional
+    # read must not hold up a valid quota for the full CLI timeout.
+    timeout = threading.Timer(2, _stop, args=(process,))
+    timeout.daemon = True
+    timeout.start()
+    try:
+        _write(process, {"id": 3, "method": "account/read", "params": {"refreshToken": False}})
+        account = _result(process, 3).get("account")
+        if isinstance(account, dict) and account.get("type") == "chatgpt":
+            return plan_type(account.get("planType"))
+    except (AccountError, OSError, ValueError, AttributeError):
+        pass
+    finally:
+        timeout.cancel()
+    return None
+
+
+def _quota(executable, auth, system_proxy=None):
     with tempfile.TemporaryDirectory(prefix="aster-quota-") as folder:
         home = Path(folder)
         (home / "auth.json").write_bytes(auth)
-        with _start(executable, home) as process:
+        with _start(executable, home, system_proxy=system_proxy) as process:
             timeout = threading.Timer(18, _stop, args=(process,))
             timeout.daemon = True
             timeout.start()
             try:
                 _write(process, {"id": 1, "method": "initialize", "params": {
-                    "clientInfo": {"name": "aster", "title": "Aster", "version": "1.9.3"}}})
+                    "clientInfo": {"name": "aster", "title": "Aster", "version": "2.0.0"}}})
                 _result(process, 1)
                 _write(process, {"method": "initialized"})
                 _write(process, {"id": 2, "method": "account/rateLimits/read"})
-                result = _result(process, 2)
-                return _codex_limits(result), _read_auth(home)
+                limits = _codex_limits(_result(process, 2))
+                if not plan_type(limits.get("planType")):
+                    limits = dict(limits, planType=_account_plan(process))
+                return limits, _read_auth(home)
             finally:
                 timeout.cancel()
                 _stop(process)
@@ -168,7 +217,7 @@ class AccountService:
             binary = codex_executable()
             folder = tempfile.TemporaryDirectory(prefix="aster-login-")
             try:
-                process = _start(binary, Path(folder.name), login=True)
+                process = _start(binary, Path(folder.name), login=True, system_proxy=self.store.system_proxy())
             except OSError:
                 folder.cleanup()
                 raise AccountError("login_failed") from None
@@ -207,7 +256,7 @@ class AccountService:
                 if self.closed:
                     return False
                 previous = self.store.profile_auth(ident)
-            limits, auth = _quota(codex_executable(), previous)
+            limits, auth = _quota(codex_executable(), previous, self.store.system_proxy())
             with self.lock:
                 if self.closed or ident not in self.next_read or self.store.profile_auth(ident) != previous:
                     return False

@@ -113,6 +113,8 @@ fi
 wait_for_aster || fail "Aster did not stay open. Check the download and macOS security settings."
 complete=1
 if (( reloaded )); then
-  open "$destination" || print -u2 -- "Aster is running. Click its menu bar icon to open the dashboard."
+  # A launchd-started app can be running before Launch Services recognizes
+  # it. Opening the bundle again here can create a second menu bar process.
+  print -- "Aster is running. Click its menu bar icon to open the dashboard."
 fi
 print -- "Installed Aster to $destination"

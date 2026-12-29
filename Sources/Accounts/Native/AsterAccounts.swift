@@ -320,11 +320,13 @@ enum AccountLabels {
     }
 
     static func plan(_ value: String?) -> String {
-        switch value?.lowercased() {
+        switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "free": return "Free"
         case "go": return "Go"
         case "plus": return "Plus"
         case "pro": return "Pro"
+        case "prolite", "pro_lite", "pro-lite", "pro lite", "pro100", "pro_100", "pro-100", "pro 100": return "Pro100"
+        case "promax", "pro_max", "pro-max", "pro max": return "Pro Max"
         case "team": return "Team"
         case "business": return "Business"
         case "enterprise": return "Enterprise"

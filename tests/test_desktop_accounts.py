@@ -39,6 +39,26 @@ class DesktopAccountTests(unittest.TestCase):
         review = self.call("review", id=pid)["review"]
         return self.call("switch", id=pid, confirmation=review["confirmation"])
 
+    def test_optional_restart_only_wraps_a_verified_switch(self):
+        operations = []
+        def mock_restart(commit):
+            operations.append("confirmed")
+            return dict(commit(), desktopStatus="restarted")
+        self.store.apply_with_restart = mock_restart
+        target = self.api()
+        review = self.call("review", id=target)["review"]
+        self.assertTrue(review["restartDesktop"])
+        self.config.write_text('notify = ["example"]\n')
+        with self.assertRaises(AccountError):
+            self.call("switch", id=target, confirmation=review["confirmation"])
+        self.assertEqual(operations, [])
+        self.assertFalse(self.auth.exists())
+        if profiles._tomllib:
+            result = self.activate(target)
+            self.assertEqual(result["desktopStatus"], "restarted")
+            self.assertEqual(operations, ["confirmed"])
+            self.assertTrue(result["accounts"][0]["active"])
+
     def test_rename_saved_subscription_keeps_active_login(self):
         self.auth.write_bytes(login("acct-test"))
         pid = self.call("capture")["accounts"][0]["id"]
@@ -142,6 +162,114 @@ class DesktopAccountTests(unittest.TestCase):
         self.call("remove", id=two)
         self.assertNotIn(two.encode(), self.store.usage.read_bytes())
 
+    def test_active_subscription_requires_matching_live_owner(self):
+        self.auth.write_bytes(login("first"))
+        self.call("capture")
+        for other in (login("different"), b'{"OPENAI_API_KEY":"manually-set"}', b'{"tokens":'):
+            with self.subTest(other=other):
+                self.auth.write_bytes(other)
+                row, = self.call("list")["accounts"]
+                self.assertFalse(row["active"])
+                self.assertFalse(row["canRemove"])
+                self.assertEqual(self.auth.read_bytes(), other)
+        self.auth.write_bytes(login("first", "rotated"))
+        self.assertTrue(self.call("list")["accounts"][0]["active"])
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_api_current_marker_requires_unchanged_provider(self):
+        target = self.api()
+        self.activate(target)
+        active = self.config.read_bytes()
+        hook = b'notify = ["new-notification"]\n'
+        self.config.write_bytes(hook + active)
+        self.assertTrue(self.call("list")["accounts"][0]["active"])
+        for changed in (active.replace(b"fixture-key", b"changed-key"),
+                        active.replace(b"example.test", b"other.test"), b""):
+            self.config.write_bytes(changed)
+            row, = self.call("list")["accounts"]
+            self.assertFalse(row["active"])
+            self.assertFalse(row["canRemove"])
+        self.config.write_bytes(hook + active)
+        self.store.activation.unlink()
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("review", id=self.api("another"))
+        self.assertEqual(self.config.read_bytes(), hook + active)
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_reselect_file_login_when_external_provider_was_restored(self):
+        self.auth.write_bytes(login("first"))
+        original = b'model_provider = "other"\n[model_providers.other]\nname = "other"\n'
+        self.config.write_bytes(original)
+        row, = self.call("capture")["accounts"]
+        self.assertFalse(row["active"])
+        self.assertTrue(self.activate(row["id"])["accounts"][0]["active"])
+        self.assertFalse(self.activate("restore")["accounts"][0]["active"])
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertTrue(self.activate(row["id"])["accounts"][0]["active"])
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_reject_profile_routing_overrides_before_swapping_login(self):
+        self.auth.write_bytes(login("first"))
+        self.call("capture")
+        second = self.store.import_login(login("second"))["importedID"]
+        scoped = b'profile = "work"\n[profiles.work]\n'
+        for config in (scoped + b'model_provider = "manual"\n',
+                       scoped + b'cli_auth_credentials_store = "keyring"\n',
+                       b'openai_base_url = "https://test.invalid/v1"\n',
+                       b'[model_providers.openai]\nbase_url = "https://test.invalid/v1"\n'):
+            with self.subTest(config=config):
+                self.config.write_bytes(config)
+                self.assertFalse(self.call("list")["accounts"][0]["active"])
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("review", id=second)
+                self.assertEqual(self.auth.read_bytes(), login("first"))
+                self.assertEqual(self.config.read_bytes(), config)
+                self.assertFalse(self.store.activation.exists())
+        self.config.write_bytes(scoped + b'model_provider = "openai"\n')
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("review", id=self.api())
+        self.assertTrue(self.activate(second)["accounts"][1]["active"])
+
+    def test_detect_intervening_write_during_switch_commit(self):
+        self.auth.write_bytes(login("first"))
+        self.call("capture")
+        second = self.store.import_login(login("second"))["importedID"]
+        registry = self.store.registry.read_bytes()
+        replace = profiles._replace
+
+        def intervene(path, data):
+            replace(path, data)
+            if path == self.store.registry and data != registry:
+                self.auth.write_bytes(login("external"))
+
+        with patch.object(profiles, "_replace", side_effect=intervene), self.assertRaisesRegex(AccountError, "conflict"):
+            self.activate(second)
+        self.assertEqual(self.auth.read_bytes(), login("external"))
+        self.assertEqual(self.store.registry.read_bytes(), registry)
+        self.assertFalse(self.store.activation.exists())
+        self.assertFalse(self.call("list")["accounts"][0]["active"])
+
+    def test_plan_labels_are_whitelisted_and_scoped_to_subscriptions(self):
+        one = self.store.import_login(login("first"))["importedID"]
+        two = self.store.import_login(login("second"))["importedID"]
+        api = self.api()
+        window = dict(primary=dict(usedPercent=10, durationMinutes=300))
+        self.store.update_quota(one, window)
+        self.store.plans.write_text(json.dumps([
+            dict(profileID=one, value=dict(planType="prolite")),
+            dict(profileID=api, value=dict(planType="plus"))]), encoding="utf-8")
+        self.assertEqual([a.get("plan") for a in self.call("list")["accounts"]], ["Pro100", None, None])
+        self.store.update_quota(one, dict(window, planType="unknown"))
+        self.store.update_quota(two, dict(window, planType="untrusted plan"))
+        self.assertEqual([a.get("plan") for a in self.call("list")["accounts"]], ["Pro100", None, None])
+        for raw, label in (("pro", "Pro"), ("prolite", "Pro100"), ("pro_lite", "Pro100"),
+                           ("Pro100", "Pro100"), ("pro_100", "Pro100"), ("promax", "Pro Max"),
+                           ("Plus", "Plus")):
+            with self.subTest(raw=raw):
+                self.store.update_quota(one, dict(window, planType=raw))
+                self.assertEqual(self.call("list")["accounts"][0]["plan"], label)
+        self.assertNotIn(b"untrusted plan", self.store.usage.read_bytes())
+
     def test_refresh_during_review_and_expired_window(self):
         one = self.store.import_login(login("acct-test"))["accounts"][0]["id"]
         request = self.call("review", id=one)["review"]
@@ -196,6 +324,107 @@ class DesktopAccountTests(unittest.TestCase):
         self.activate("restore")
         self.assertEqual(self.config.read_bytes(), source)
         self.assertFalse(self.auth.exists())
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_codex_inserts_top_level_settings_inside_active_overlay(self):
+        original = (b'model_provider = "previous"\r\nmodel = "before" # keep\r\n'
+                    b'cli_auth_credentials_store = "keyring"\r\n[tui]\r\nnotifications = true\r\n')
+        self.config.write_bytes(original)
+        target = self.store.import_login(login("acct-new"))["accounts"][0]["id"]
+        self.activate(self.api(model="fixture"))
+        header, rest = self.config.read_bytes().split(b"\n", 1)
+        proxy = b'respect_system_proxy = true\r\n'
+        notify = b'# Codex notification hook\r\nnotify = [\r\n  "tool", "--alert",\r\n]\r\n'
+        extra = b'# unrelated\n[projects.demo]\ntrust_level = "trusted"\n'
+        edited = proxy + header + b"\n" + notify + rest.replace(b"notifications = true", b"notifications = false") + extra
+        self.config.write_bytes(edited)
+        # Re-open the existing prefix/displaced/tableHash activation record.
+        self.store = DesktopAccounts(self.data, self.home)
+        self.activate(target)
+        self.assertNotIn(b"fixture-key", self.config.read_bytes())
+        self.assertIn(proxy + notify, self.config.read_bytes())
+        self.assertEqual(self.auth.read_bytes(), login("acct-new"))
+        # An insertion between managed subscription settings is also legitimate.
+        extra_top = b'# Codex\nsandbox_mode = "read-only"\n'
+        modified = self.config.read_bytes().replace(b'cli_auth_credentials_store = "file"',
+                                                    extra_top + b'cli_auth_credentials_store = "file"')
+        self.config.write_bytes(modified)
+        self.activate("restore")
+        expected = extra_top + proxy + notify + original.replace(b"notifications = true", b"notifications = false") + extra
+        self.assertEqual(self.config.read_bytes(), expected)
+        self.assertFalse(self.auth.exists())
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_notify_between_marker_and_provider_without_previous_config(self):
+        self.activate(self.api())
+        header, rest = self.config.read_bytes().split(b"\n", 1)
+        hook = b'notify = ["local-hook"]\n'
+        self.config.write_bytes(header + b"\n" + hook + rest)
+        self.activate("restore")
+        self.assertEqual(self.config.read_bytes(), hook)
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_windows_rewrite_of_active_api_to_crlf(self):
+        original = b'model = "before" # keep\r\n[editor]\r\nenabled = true\r\n'
+        self.config.write_bytes(original)
+        self.activate(self.api(model="fixture"))
+        hook = b'notify = ["local-hook"]\r\n'
+        extra = b'[projects.demo]\r\ntrust_level = "trusted"\r\n'
+        active = self.config.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        edited = active.replace(b"model_provider =", hook + b"model_provider =", 1) + extra
+        for before, after in ((b"fixture-key", b"changed-key"),
+                              (b"example.test", b"changed.test"),
+                              (b"base_url =", b"base_url  =")):
+            with self.subTest(field=before):
+                changed = edited.replace(before, after)
+                self.config.write_bytes(changed)
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("review", id="restore")
+                self.assertEqual(self.config.read_bytes(), changed)
+        self.config.write_bytes(edited)
+        self.activate("restore")
+        self.assertEqual(self.config.read_bytes(), hook + original + extra)
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_interleaved_overlay_conflicts_never_write(self):
+        self.config.write_bytes(b'model = "before"\n')
+        self.activate(self.api(model="fixture"))
+        registered = {p: p.read_bytes() for p in (self.store.activation, self.store.registry)}
+        head, body = self.config.read_bytes().split(b"\n", 1)
+        notice = b'notify = ["local-hook"]\n'
+        prefix = head + b"\n" + notice
+        model = b'model = "fixture"\n'
+        provider = body.split(b"\n", 1)[0] + b"\n"
+        table = body[body.index(b"\n[model_providers."):]
+        marker = b"# Aster suspended [model]"
+        cases = {
+            "commented header": b"# " + prefix + body,
+            "quoted header": b"note = '''\n" + head + b"\n'''\n" + notice + body,
+            "duplicate header": head + b"\n" + prefix + body,
+            "header inside array": b"note = [\n" + head + b"\n]\n" + notice + body,
+            "duplicate model": prefix + model + body,
+            "commented model": prefix + body.replace(model, b"# " + model),
+            "quoted model": prefix + body.replace(model, b"note = '''\n" + model + b"'''\n"),
+            "quoted provider with real assignment": prefix + b"note = '''\n" + provider + b"'''\n" + body,
+            "model in table": prefix + b"[other]\n" + body,
+            "changed provider": prefix + body.replace(provider, b'model_provider = "manual"\n'),
+            "changed model": prefix + body.replace(model, b'model = "manual"\n'),
+            "changed credential": prefix + body.replace(b"fixture-key", b"changed-key"),
+            "extra provider key": prefix + body + b'request_max_retries = 3\n',
+            "duplicate provider table": prefix + body + table,
+            "quoted provider table": prefix + b"note = '''" + table + b"'''\n" + body,
+            "commented suspended key": prefix + body.replace(marker, b"# " + marker),
+            "quoted suspended key": prefix + body.replace(marker, b"note = '''\n" + marker + b"\n'''"),
+        }
+        for name, edited in cases.items():
+            with self.subTest(name=name):
+                self.config.write_bytes(edited)
+                with self.assertRaisesRegex(AccountError, "conflict"):
+                    self.call("review", id="restore")
+                self.assertEqual(self.config.read_bytes(), edited)
+                self.assertFalse(self.auth.exists())
+                for path, value in registered.items():
+                    self.assertEqual(path.read_bytes(), value)
 
     def test_one_time_confirmation_and_external_edits(self):
         pid = self.api()

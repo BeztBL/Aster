@@ -61,6 +61,9 @@
       missing: ['该账号已移除，请重新打开账号列表。', 'This account was removed. Reopen the account list.'],
       conflict: ['Codex 配置已变化。请先检查本地修改，再重试。', 'Codex settings changed. Review your local edits before trying again.'],
       confirmation: ['确认已失效，请返回并重新核对。', 'Confirmation expired. Go back and review the account again.'],
+      desktop_unavailable: ['无法定位 Codex 桌面端，配置未更改。请检查开始菜单中的 ChatGPT 应用。', 'Cannot locate Codex desktop. Check the ChatGPT app in Start. Settings are unchanged.'],
+      desktop_busy: ['Codex 桌面端未能退出，配置未更改。请保存工作，完全退出桌面端后重试。', 'Codex desktop could not quit. Settings are unchanged. Save your work, quit the app and try again.'],
+      desktop_recovery: ['配置未能应用，也未能确认桌面端已重新打开。请检查配置后手动打开 ChatGPT。', 'Could not apply settings or confirm that Codex reopened. Check settings and start ChatGPT manually.'],
       storage: ['请检查账号目录和 Codex 配置的读写权限。', 'Check access to the accounts folder and Codex settings.'],
       python_required: ['此配置需要 Python 3.11 或更高版本。', 'This configuration needs Python 3.11 or later.'],
       cli_missing: ['请安装 Codex CLI，并确保可从 PATH 启动。', 'Install the Codex CLI and make sure it is on PATH.'],
@@ -103,7 +106,7 @@
     listLayout = undefined;
   }
   function layout(state) {
-    return JSON.stringify([state.canRestore, state.accounts.map(a => [a.id,a.kind,a.label,a.active,a.canRemove])]);
+    return JSON.stringify([state.canRestore, state.accounts.map(a => [a.id,a.kind,a.label,a.plan,a.active,a.canRemove])]);
   }
   function updateList(state) {
     if (pending || !listLayout) return;
@@ -124,18 +127,28 @@
     for (const a of accounts) {
       const line = quotaLabels.get(a.id);
       if (!line) continue;
-      const remaining = (value,reset) => Number.isFinite(value) && (!reset || reset > Date.now()/1000)
-        ? Math.round(value) + '%' : '—';
+      const now = Date.now()/1000;
+      const meter = (period, value, reset) => {
+        const amount = Number.isFinite(value) && value >= 0 && value <= 100 && (!reset || reset > now)
+          ? Math.round(value) : null;
+        const bar = node('span','meter',period + ' ',node('b',null,amount === null ? '—' : amount + '%'));
+        bar.style.setProperty('--left', (amount ?? 0) + '%');
+        if (amount !== null && amount <= 10) bar.classList.add('am-low');
+        if (reset > now) bar.title = t('重置时间 ', 'Resets ') + new Date(reset * 1000).toLocaleString();
+        return bar;
+      };
       const time = a.fetchedAt ? new Date(a.fetchedAt * 1000).toLocaleTimeString([], {
         hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
       }) : '';
-      const due = [a.reset5, a.reset7].some(epoch => epoch > 0 && epoch <= Date.now()/1000);
-      const state = a.refreshing ? t('刷新中…','Updating…') :
+      const due = [a.reset5, a.reset7].some(epoch => epoch > 0 && epoch <= now);
+      const state = a.refreshing ? t('刷新中','Updating') :
         a.failed ? t('刷新失败','Refresh failed') : due ? t('待刷新','Refresh due') :
-        a.stale && time ? t('上次记录','Cached') : '';
-      line.textContent = ['5h ' + remaining(a.five,a.reset5), '7d ' + remaining(a.week,a.reset7),
-        state, time].filter(Boolean).join(' · ');
-      line.classList.toggle('am-stale', Boolean(due || a.stale || a.failed));
+        a.stale && time ? t('缓存','Cached') : time ? t('已更新','Updated') : t('暂无数据','No data');
+      const freshness = node('span','freshness',' ' + state, time ? ' ' + time : '');
+      if (time) freshness.title = t('上次更新 ','Last updated ') + new Date(a.fetchedAt * 1000).toLocaleString();
+      line.replaceChildren(meter('5h',a.five,a.reset5),node('span','separator',' · '),
+        meter('7d',a.week,a.reset7),freshness);
+      line.classList.toggle('am-stale', !a.refreshing && Boolean(due || a.stale || a.failed));
     }
   }
   function close() {
@@ -176,7 +189,9 @@
     const controls = dialog.querySelectorAll('button:enabled, input:enabled');
     controls.forEach(el => { el.disabled = true; });
     dialog.setAttribute('aria-busy','true');
-    notice(t('正在处理…','Working…'));
+    notice(data.action === 'switch' && dialog.querySelector('[data-restart]')
+      ? t('正在应用配置并重启桌面端…','Applying settings and restarting Codex desktop…')
+      : t('正在处理…','Working…'));
     try {
       const state = await request(data);
       notice();
@@ -217,25 +232,28 @@
       const name = !hidden && account.label ? account.label : (api ? 'API' : t('账号','Account')) + ' ' + (i+1);
       const type = api ? t('自定义 API','Custom API') : (!hidden && account.plan || t('订阅账号','Subscription'));
       const item = profile(api ? 'api' : 'user', name, type);
-      if (!api) item.append(button('rename',t('重命名','Rename') + ' ' + name,() =>
+      item.classList.add('am-account');
+      const actions = node('div','actions');
+      if (!api) actions.append(button('rename',t('重命名','Rename') + ' ' + name,() =>
         rename(id,hidden ? '' : account.label), 'icon','edit',id));
       if (active) {
         item.classList.add('am-active');
-        item.append(node('span','current',icon('check'),t('当前','Active')));
+        actions.append(node('span','current',icon('check'),t('当前','Active')));
       } else {
-        if (api) item.append(button('edit',t('编辑','Edit') + ' ' + name,() =>
+        if (api) actions.append(button('edit',t('编辑','Edit') + ' ' + name,() =>
           perform({action:'details',id}, state => apiForm(state.details)), 'icon','edit',id));
         if (account.canRemove !== false)
-          item.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
-        item.append(button('switch',t('切换','Switch'),() => switchTo(id), 'secondary',null,id));
+          actions.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
+        actions.append(button('switch',t('切换','Switch'),() => switchTo(id), 'secondary',null,id));
       }
-      body.append(item);
       if (!api) {
         const line = node('div','quota');
         item.classList.add('am-with-quota');
         item.append(line);
         quotaLabels.set(id, line);
       }
+      item.append(actions);
+      body.append(item);
     });
     if (quotaLabels.size) {
       updateQuotas(state.accounts);
@@ -244,7 +262,7 @@
     if (!state.accounts.length) body.append(node('div','empty',icon('user'),
       node('strong',null,t('还未添加账号','No accounts yet')),
       t('添加 Codex 订阅账号或自定义 API。','Add a Codex subscription or custom API.')));
-    if (state.canRestore) footer.append(button('restore',t('恢复原配置','Restore original settings'),
+    if (state.canRestore) footer.append(button('restore',t('恢复原配置','Restore settings'),
       () => switchTo('restore'),null,'restore'));
     footer.append(button('add',t('添加账号','Add account'),add,'primary','add'));
     if (message) notice(message);
@@ -391,12 +409,13 @@
   function switchTo(id) {
     const restore = id === 'restore';
     screen(restore ? t('恢复原配置','Restore original settings') : t('切换 Codex 账号','Switch Codex account'),manage);
-    perform({action:'review',id},({review}) => {
+    perform({action:'review',id},({review,accounts}) => {
       if (!review || review.id !== id || !review.confirmation) throw new Error('confirmation');
+      const plan = !window.AUHDesktop.privacy() && accounts?.find(a => a.id === id)?.plan;
       const api = review.kind === 'api';
       body.append(profile(restore ? 'restore' : api ? 'api' : 'user',
         restore ? t('原有 Codex 配置','Original Codex settings') : review.label,
-        restore ? '' : api ? t('自定义 API','Custom API') : t('订阅账号','Subscription')));
+        restore ? '' : api ? t('自定义 API','Custom API') : plan || t('订阅账号','Subscription')));
       if (api) {
         if (!review.baseURL) throw new Error('invalid_url');
         const destination = node('div','destination',node('span',null,t('服务地址','Base URL')),node('bdi','value',review.baseURL));
@@ -404,16 +423,35 @@
         body.append(destination,node('p','hint',t('使用此配置时，Codex 会将密钥和请求内容发往上方地址。',
           'Codex will send your key and requests to this address when you use the profile.')));
       }
-      body.append(node('div','note',icon('switch'),t('请先结束任务并退出 Codex。确认后请手动重新打开 Codex。',
-        'Finish your tasks and quit Codex first. Reopen Codex manually after confirming.')));
-      footer.append(button('cancel',t('取消','Cancel'),close),
-        button('confirm-switch',restore ? t('确认恢复','Restore') : t('确认切换','Switch account'),() =>
-          perform({action:'switch',id,confirmation:review.confirmation},() => {
-            screen(restore ? t('已恢复原配置','Settings restored') : t('已切换账号','Account switched'));
-            body.append(node('div','success',icon('check'),t('重新打开 Codex 即可使用。','Reopen Codex to use the new settings.')));
-            footer.append(button('done',t('完成','Done'),close,'primary'));
-          },() => footer.replaceChildren(button('done',t('返回列表','Back to accounts'),manage,'secondary'))),
-        'primary','switch'));
+      const restart = review.restartDesktop === true;
+      const warning = restart
+        ? t('确认后将自动重启 Codex 桌面端（ChatGPT）。正在运行的任务可能中断，请先保存工作。',
+            'Codex desktop (ChatGPT) will restart. Running tasks may be interrupted. Save your work first.')
+        : t('请先结束任务并退出 Codex。确认后请手动重新打开 Codex。',
+            'Finish your tasks and quit Codex first. Reopen Codex manually after confirming.');
+      body.append(node('div','note',icon('switch'),warning));
+      const caption = restart
+        ? (restore ? t('恢复并重启','Restore and restart') : t('切换并重启','Switch and restart'))
+        : (restore ? t('确认恢复','Restore') : t('确认切换','Switch account'));
+      const confirm = button('confirm-switch',caption,() =>
+        perform({action:'switch',id,confirmation:review.confirmation},state => {
+          screen(restore ? t('已恢复原配置','Settings restored') : t('已切换账号','Account switched'));
+          if (restart && state.desktopStatus !== 'started' && state.desktopStatus !== 'restarted') {
+            notice(t('配置已生效，但未能确认桌面端已启动。如果没有自动打开，请从开始菜单打开 ChatGPT。',
+              'Settings saved. If Codex desktop did not open, start ChatGPT from the Start menu.'),true);
+          } else {
+            const message = !restart ? t('重新打开 Codex 即可使用。','Reopen Codex to use the new settings.')
+              : state.desktopStatus === 'started' ? t('已自动打开 Codex 桌面端。','Codex desktop opened.')
+              : t('已自动重启 Codex 桌面端。','Codex desktop restarted.');
+            body.append(node('div','success',icon('check'),message));
+          }
+          body.append(node('p','hint',t('若旧会话仍提示 401，请新建对话。旧会话可能仍使用之前的服务。',
+            'If an older chat returns 401, start a new chat. The old one may still use the previous provider.')));
+          footer.append(button('done',t('完成','Done'),close,'primary'));
+        },() => footer.replaceChildren(button('done',t('返回列表','Back to accounts'),manage,'secondary'))),
+      'primary','switch');
+      if (restart) confirm.dataset.restart = 'true';
+      footer.append(button('cancel',t('取消','Cancel'),close),confirm);
     });
   }
   async function refresh() {
@@ -447,5 +485,5 @@
       delete picker.dataset.refreshing;
     }
   }
-  window.AsterDesktopAccounts = {manage,switchTo,refresh,updateList,updateQuotas};
+  window.AsterDesktopAccounts = {manage,add,switchTo,refresh,updateList,updateQuotas};
 })();

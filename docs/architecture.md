@@ -96,6 +96,7 @@ python3 engine.py --import-xai-csv "usage.csv" # Import a unified xAI export
 | `AI_USAGE_HUB_DSH_SESSIONS` | Overrides the DeepSeek session directory. |
 | `AI_USAGE_HUB_DATA_DIR` | Overrides storage for the CLI and Windows/Linux hosts. The native macOS app passes its own Application Support path to the engine. |
 | `AI_USAGE_HUB_OFFLINE=1` | Skips price downloads, even with `--sync-or`. Sign-in, quota refresh and Codex traffic can still use the network. |
+| `AI_USAGE_HUB_MANUAL_RESTART=1` | Disable optional Windows desktop restarts. |
 | `AI_USAGE_HUB_PRIVACY=1` | Applies the display and report masking described above. |
 
 ## Desktop hosts and source map
@@ -105,6 +106,7 @@ python3 engine.py --import-xai-csv "usage.csv" # Import a unified xAI export
 | [engine.py](../engine.py), [gemini_usage.py](../gemini_usage.py), [compat.py](../compat.py) | Ledger updates, parsing, pricing, reporting, file locks and Zstandard/TOML compatibility. |
 | [Sources/main.m](../Sources/main.m), [Sources/Accounts/](../Sources/Accounts/) | Native macOS Cocoa menu bar, notch-aware popover, WKWebView bridge and Swift account management in the full build. |
 | [desktop_app.py](../desktop_app.py), [win_tray.py](../win_tray.py), [desktop_bridge.js](../desktop_bridge.js) | Windows and Linux use a local `127.0.0.1` host with authenticated API calls. Windows also provides a native tray icon. |
+| [linux_app.py](../linux_app.py), [win_codex_restart.py](../win_codex_restart.py) | Default browser and work area detection on Linux, optional restart for the packaged Windows desktop app. |
 | [desktop_accounts.py](../desktop_accounts.py), [desktop_codex.py](../desktop_codex.py) | Windows and Linux profile storage, switch confirmation and isolated CLI sessions for sign-in and refresh. |
 | [dashboard.html](../dashboard.html), [explorer.html](../explorer.html), [preferences.js](../preferences.js), [cosmos.css](../cosmos.css) | Bilingual compact and full views, subscription settings, appearance and live preview. |
 | [scripts/](../scripts/), [tests/](../tests/) | Platform installers, packaging tools and regression tests. See [installation](installation.md) and [contributing](../CONTRIBUTING.md). |

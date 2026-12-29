@@ -242,10 +242,10 @@ aside button.scope.on {background:var(--lens);box-shadow:none}
 }
 /* Leave the mountain and tinted desktop visible through Quick Settings,
    but keep the underlying figures out of both the picture and the tab order. */
-.compact body:has(> .sheet.open) > :is(header,.ranges,.total-period,.notice,.hero,.activity-stack,#codexAccountSection,.usage-summary,footer) {
+.compact body:has(> .sheet.open) > :is(header,.desk-usage,.desk-details,.ranges,.total-period,.notice,.hero,.activity-stack,#codexAccountSection,.usage-summary,footer) {
   visibility:hidden;
 }
-.compact body:has(> .sheet.open) > .hero::before {visibility:visible}
+.compact body:has(> .sheet.open) .hero::before {visibility:visible}
 .compact .scrim.open {background:#060d1938}
 .compact .sheet {
   bottom:16px;height:fit-content;max-height:calc(100vh - 28px);
@@ -383,8 +383,9 @@ html.compact body {
 /* The browser window is opaque. Place the same material over a softly lit
    backdrop and vary the tint, keeping figures and labels at full contrast. */
 html.desktop {
-  --face:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",system-ui,sans-serif;
+  --face:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
   --display:"Segoe UI Variable Display",var(--face);
+  font-synthesis:none;
   --base:rgba(6,12,28,calc(.98 - .89 * var(--transmission)));
   background:
     radial-gradient(ellipse 48% 76% at 12% 110%,#376399,transparent),
@@ -394,7 +395,6 @@ html.desktop {
   background-attachment:fixed;
   scrollbar-color:#b1c6fd42 transparent;scrollbar-width:thin;
 }
-html.desktop.compact body {min-height:100vh;max-width:498px}
 .desktop :is(aside,main,.acct-chips,.sheet) {scrollbar-width:thin;scrollbar-color:#b1c6fd42 transparent}
 .desktop select option {color:var(--t);background:#152238}
 .desktop .brand {font-size:15px}
@@ -486,6 +486,8 @@ html.desktop.compact body {min-height:100vh;max-width:498px}
 .as-caption {color:var(--t2);gap:7px;font-size:11.5px;white-space:nowrap}
 .as-caption i {height:6px;width:6px;border-radius:50%;background:var(--dim)}
 .as-caption i.as-online {background:var(--good);box-shadow:0 0 9px #6ffada7a}
+.as-who {display:flex;gap:6px;align-items:center;min-width:0}
+.as-who .as-type {max-width:60%;font-weight:500;color:var(--accent);background:var(--accent-soft);line-height:1.25}
 .as-name,.as-type {min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .as-name {font-size:13px;letter-spacing:-.01em;font-weight:560}
 .as-swap,.as-current {color:var(--accent);gap:5px;font-size:11.5px;font-weight:540}
@@ -525,7 +527,7 @@ html.desktop.compact body {min-height:100vh;max-width:498px}
   .desktop #rail .as-caption {display:none}
   .desktop #rail .as-swap {position:static}
 }
-@media(max-width:360px) {
+@media(max-width:390px) {
   .compact .as-ident {grid-template-columns:minmax(0,1fr)}
   .compact .as-caption {display:none}
   .compact .as-fresh {font-size:10px}
@@ -539,9 +541,9 @@ html.desktop.compact body {min-height:100vh;max-width:498px}
 }
 /* In WKWebView a modal backdrop may skip compositing the underlying view.
    Blur the content itself so its labels never compete with account names. */
-.aster body:has(#asterPicker[open]) #layout {filter:blur(10px)}
-.compact body:has(#asterPicker[open]) > :not(#asterPicker) {visibility:hidden}
-.compact body:has(#asterPicker[open]) .hero::before {visibility:visible}
+.aster:not(.desktop) body:has(#asterPicker[open]) #layout {filter:blur(10px)}
+.compact:not(.desktop) body:has(#asterPicker[open]) > :not(#asterPicker) {visibility:hidden}
+.compact:not(.desktop) body:has(#asterPicker[open]) .hero::before {visibility:visible}
 #asterPicker::backdrop {background:#050b194d}
 #asterPicker .as-inner {background:radial-gradient(ellipse at 8% -20%,#7998e42b,transparent 60%)}
 .as-inner {max-height:calc(100vh - 24px);display:flex;flex-direction:column;padding:14px}
@@ -577,4 +579,172 @@ html.desktop.compact body {min-height:100vh;max-width:498px}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
   #asterIdentity,#asterPicker,#asterPicker::backdrop {background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
+/* The desktop app can be resized from a tray pop-up to a full window.
+   Keep the macOS menu and its embedded preview on their native layout. */
+.desktop :is(button,input,select) {font-family:var(--face)}
+html.desktop.compact body {
+  max-width:760px;min-height:0;
+  box-shadow:none;background:none;
+}
+.desktop.compact .desk-usage,.desktop.compact .desk-details {display:contents}
+.desktop.compact .top {padding-block:13px 12px}
+.desktop.compact .title {font:600 19px/1.25 var(--display);letter-spacing:-.015em}
+.desktop.compact .status {font-size:12px}
+.desktop.compact .icon-btn {min-width:32px;height:32px;font-size:12px}
+.desktop.compact .ranges {height:37px}
+.desktop.compact .range {font-size:13px;font-weight:500;line-height:1.45}
+.desktop.compact #asterIdentity {padding:12px 14px;margin-bottom:12px;background:var(--glass)}
+.desktop.compact #asterIdentity:hover {box-shadow:inset 0 0 0 1px var(--aura);background-color:var(--hover)}
+.desktop.compact #asterIdentity .as-ident {row-gap:3px}
+.desktop.compact #asterIdentity .as-name {font-size:14px}
+.desktop.compact #asterIdentity :is(.as-caption,.as-swap,.as-quota>span) {font-size:12px}
+.desktop.compact #asterIdentity .as-quota i {height:4px}
+.desktop.compact :is(#tokensLabel,.p-title,#heroFacts) {font-size:13px}
+.desktop.compact :is(.pill,.hmeta,.scope-legend button,.distribution-label,.plan-item,.plan-caption) {font-size:12px}
+.desktop.compact .compact-action {min-height:40px;font-size:13px}
+.desktop.compact .hero {isolation:isolate}
+.desktop.compact .hero::before {top:-22px;height:221px;border-radius:16px}
+.desktop.compact .usage-summary:has(> :not([hidden])) {padding:12px 14px}
+.desktop.compact .chart-head {gap:6px;flex-wrap:wrap}
+.desktop.compact .chart-head .tools {margin-left:auto}
+.desktop.compact #openExplorer {background:linear-gradient(115deg,#7cbfff36,#8ca8ff24)}
+.desktop.compact .hero-stat+.hero-stat {padding-block:12px}
+.desktop.compact .sheet {max-height:calc(100dvh - 28px);overflow-y:auto;overscroll-behavior:contain}
+.desktop.compact :is(.as-fresh,.hero-stat #heroLabel,#cacheFacts>span) {font-size:12px}
+.desktop.compact #asterIdentity .as-fresh {overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media (max-width:559px) and (max-height:820px) {
+  .desktop.compact .top {padding-block:9px 8px}
+  .desktop.compact #asterIdentity {padding-block:9px;margin-bottom:9px}
+  .desktop.compact .hero {padding-top:10px}
+  .desktop.compact .hero-stat:first-child {padding-bottom:12px}
+  .desktop.compact .hero-stat+.hero-stat {padding-block:9px}
+  .desktop.compact .usage-summary:has(> :not([hidden])) {padding-block:9px}
+  .desktop.compact .footer {padding-block:9px}
+}
+@media (max-width:405px) {
+  .desktop.compact .top {gap:5px;padding-inline:12px}
+  .desktop.compact .status {font-size:11px}
+  .desktop.compact #asterIdentity {padding-inline:10px}
+  .desktop.compact #asterIdentity .as-fresh {font-size:11px}
+  .desktop.compact .range {font-size:12px}
+  .desktop.compact .pill {font-size:11px;padding-inline:5px}
+}
+@media (max-width:355px) {
+  .desktop.compact .status {display:none}
+  .desktop.compact .pill {padding-inline:3px}
+  .desktop.compact :is(.hmeta,.plan-item,.plan-caption) {font-size:11px}
+}
+@media (min-width:560px) {
+  html.desktop.compact body {--pad:30px}
+  .desktop.compact .top {padding-block:22px 18px;gap:12px}
+  .desktop.compact .title {position:static;width:auto;height:auto;overflow:visible;clip-path:none;margin:0 6px 0 0}
+  .desktop.compact .scope-picker {padding-left:16px;border-left:1px solid var(--edge);border-radius:0;font-size:14px}
+  .desktop.compact .actions {gap:6px}
+  .desktop.compact .hero-stat:first-child {padding-block:20px 28px}
+  .desktop.compact .hero::before {height:307px;top:-42px}
+  .desktop.compact #heroTokens {font-size:64px}
+  .desktop.compact .chart-head {margin:22px 0 14px}
+  .desktop.compact .heat text {font-size:11.5px}
+}
+/* Independent reading columns avoid empty grid rows when a module is off. */
+@media (min-width:900px) {
+  html.desktop.compact body.ready {
+    display:grid;grid-template-columns:minmax(0,1.82fr) minmax(310px,1fr);
+    grid-template-rows:auto auto auto 1fr;align-content:start;
+    column-gap:20px;padding:0 clamp(22px,3.2vw,52px) 30px;max-width:1450px;
+  }
+  .desktop.compact .top {grid-column:1/-1;padding-inline:3px;grid-row:1;padding-block:26px 22px}
+  .desktop.compact .notice {grid-column:1/-1;grid-row:2;margin-inline:3px}
+  .desktop.compact .desk-usage {
+    grid-column:1;grid-row:3/5;min-width:0;display:block;align-self:start;
+    background:linear-gradient(150deg,#17254188,#101e3555),var(--glass);
+    border-radius:22px;box-shadow:var(--etched),0 16px 44px #050c2129;
+    padding-block:22px;overflow:hidden;isolation:isolate;
+  }
+  .desktop.compact .desk-usage .hero {isolation:auto}
+  .desktop.compact .desk-usage .hero::before {height:355px;top:-62px;background-position:0 0,75% 47%}
+  .desktop.compact .hero-stat:first-child {padding-block:26px 36px}
+  .desktop.compact .hero-stat+.hero-stat {padding:17px}
+  .desktop.compact #heroTokens {font-size:clamp(60px,5.6vw,78px);margin-block:6px}
+  .desktop.compact .hero-stat :is(#tokensLabel,#heroFacts) {font-size:14px}
+  .desktop.compact #asterIdentity {
+    grid-row:3;grid-column:2;display:grid;position:relative;gap:19px;
+    grid-template-columns:minmax(0,1fr);width:100%;margin:0;padding:19px 20px;
+    border-radius:19px;box-shadow:var(--etched);text-align:left
+  }
+  .desktop.compact #asterIdentity .as-ident {grid-template-columns:minmax(0,1fr);gap:6px}
+  .desktop.compact #asterIdentity .as-name {font-size:18px;font-weight:600}
+  .desktop.compact #asterIdentity .as-swap {position:absolute;top:13px;right:14px;padding:6px 9px;border-radius:8px;background:var(--accent-soft)}
+  .desktop.compact #asterIdentity .as-quotas {gap:22px}
+  .desktop.compact #asterIdentity .as-quota>span {font-size:13px}
+  .desktop.compact #asterIdentity .as-quota b {font-size:20px}
+  .desktop.compact #asterIdentity .as-quota i {height:5px}
+  .desktop.compact .desk-details {display:flex;flex-direction:column;grid-row:4;grid-column:2;min-width:0;gap:15px;margin-top:15px}
+  .desktop.compact .desk-details :is(.activity-stack,.usage-summary:has(> :not([hidden])),#codexAccountSection) {padding:14px 17px;margin:0;border-radius:17px}
+  .desktop.compact .desk-details .activity-stack {padding-block:5px}
+  .desktop.compact .desk-details .recent,.desktop.compact .desk-details .jump {font-size:12px;min-height:41px}
+  .desktop.compact .desk-details .distribution {display:grid;gap:12px}
+  .desktop.compact .desk-details .distribution-label {font-size:13px;color:var(--t2)}
+  .desktop.compact .desk-details .scope-mix {height:8px}
+  .desktop.compact .desk-details .scope-legend {gap:5px 16px}
+  .desktop.compact .desk-details .usage-summary :not([hidden]) ~ .plans {padding-top:12px;margin-top:11px}
+  .desktop.compact .desk-details .footer {margin:0;padding:0;gap:9px;flex-wrap:wrap}
+  .desktop.compact .desk-details .compact-action {min-height:42px}
+}
+.desktop #asterPicker {
+  width:min(570px,100vw - 28px);border-radius:20px;
+  background:linear-gradient(137deg,#283e60e8,#152540eb 57%,#1c2846ea),var(--pane);
+  box-shadow:var(--etched),0 23px 66px #03092063;
+}
+.desktop #asterPicker::backdrop {background:#02091a7a;backdrop-filter:blur(12px)}
+.desktop #asterPicker .as-inner {padding:18px}
+.desktop #asTitle {font-weight:600;font-size:18px;line-height:1.5}
+.desktop #asHint {font-size:12px;line-height:1.65;margin:4px 5px 14px;text-wrap:pretty}
+.desktop #asterPicker :is(#asClose,#asRefresh) {height:33px;width:33px}
+.desktop #asterPicker :is(#asClose,#asRefresh):focus-visible {outline-offset:-2px}
+.desktop #asList {gap:9px;scrollbar-color:#a8caff60 transparent}
+.desktop .as-item {background:#070f203d;padding:13px 14px;box-shadow:inset 0 0 0 1px #cee6ff1a}
+.desktop .as-item.as-active {background:linear-gradient(110deg,#59ceb619,#8ac1ff14);box-shadow:inset 0 0 0 1px #85e6d04a}
+.desktop .as-item .as-name {font:600 14px/1.45 var(--face);letter-spacing:0}
+.desktop .as-item :is(.as-type,.as-fresh,.as-quota small) {font-size:12px;line-height:1.5}
+.desktop .as-item .as-current {font-size:13px;font-weight:500}
+.desktop .as-item .as-type {border-radius:6px;color:#cadbff;background:#aac2ff13}
+.desktop .as-item.as-api .as-type {color:#d2c7ff;background:#b99bff17}
+.desktop #asterPicker [data-choose] {padding:7px 15px;font-size:13px;font-weight:500;background:#99bfff24;color:#d7eaff}
+.desktop #asterPicker [data-choose]:hover:not(:disabled) {background:#a7cdff;color:#10223b}
+.desktop #asterPicker [data-choose]:focus-visible {outline-offset:1px}
+.desktop .as-item.as-api .as-fresh {margin:0 0 0 36px;color:#b2c3dd}
+.desktop .as-item .as-quotas {margin-top:9px;gap:20px}
+.desktop .as-item .as-quota>span {font-size:13px}
+.desktop .as-item .as-quota b {font-size:15px}
+.desktop .as-item .as-quota i {height:5px}
+.desktop #asterPicker .as-foot {font-size:12px;gap:10px;margin-top:16px}
+.desktop #asterPicker #asManage {padding:10px 15px;color:#0a2441;background:#adceff;font-weight:600;font-size:13px}
+.desktop #asterPicker #asManage:hover {background:#cbe4ff}
+.desktop #asterPicker .as-empty {display:grid;justify-items:center;gap:10px;padding:23px;font-size:13px;line-height:1.65}
+.desktop #asterPicker .as-empty strong {color:var(--t);font-size:16px}
+.desktop #asterPicker .as-empty svg {width:28px;height:28px;color:var(--accent)}
+@media(max-width:380px),(max-height:530px) {
+  .desktop #asterPicker .as-inner {padding:11px}
+  .desktop #asterPicker .as-item {padding:9px 11px}
+  .desktop #asTitle {font-size:16px}
+  .desktop .as-item .as-quota small {font-size:11px}
+  .desktop .as-item .as-quotas {gap:11px}
+  .desktop #asHint {margin-bottom:8px}
+}
+@media(max-width:855px) {
+  .desktop.aster #rail #asterIdentity {padding-inline:8px}
+  .desktop.aster #rail .as-quotas {gap:8px}
+}
+@media(max-width:735px) {
+  .desktop.aster #rail #asterIdentity {order:-2;gap:6px;min-width:max-content}
+  .desktop.aster #rail #asterIdentity .as-ident {min-width:0;max-width:none}
+  .desktop.aster #rail #asterIdentity .as-caption {display:flex;font-size:12px}
+  .desktop.aster #rail #asterIdentity .as-fresh {display:none}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .desktop #asterPicker,.desktop.compact .desk-usage {background:var(--panel);backdrop-filter:none}
+  .desktop #asterPicker::backdrop {backdrop-filter:none}
 }

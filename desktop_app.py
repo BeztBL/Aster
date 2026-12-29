@@ -19,13 +19,19 @@ from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 
 from compat import atomic_write_text as atomic_text, file_lock as lock
+
+# Keep one data directory when started from Explorer or from the packaged
+# Codex session that originally installed this Windows copy of Aster.
+SOURCE = Path(__file__).resolve().parent
+if os.name == "nt" and SOURCE.name == "program" and SOURCE.parent.name == "AIUsageHub":
+    os.environ.setdefault("AI_USAGE_HUB_DATA_DIR", str(SOURCE.parent))
+
 import engine
 from desktop_accounts import AccountError
 from desktop_codex import AccountService
 from win_tray import start_windows_tray
 
 IS_WINDOWS = os.name == "nt"
-SOURCE = Path(__file__).resolve().parent
 DATA = Path(engine.BASE_DIR)
 PROGRAM = DATA / "program"
 STATE = DATA / ".dashboard-session.json"
@@ -208,6 +214,10 @@ class Dashboard(ThreadingHTTPServer):
         self.stopping = threading.Event()
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
         self.accounts = AccountService(DATA, home)
+        if IS_WINDOWS:
+            from win_codex_restart import available, apply_with_restart
+            if available(home):
+                self.accounts.store.apply_with_restart = apply_with_restart
 
     def server_close(self):
         if hasattr(self, "accounts"):
@@ -246,6 +256,33 @@ class Handler(BaseHTTPRequestHandler):
                          f"frame-ancestors {ancestors}; base-uri 'none'")
         self.end_headers()
         self.wfile.write(body)
+        if status >= 400 and self.command == "POST" and self.close_connection:
+            self._discard_rejected_body()
+
+    def _discard_rejected_body(self):
+        # Closing with unread POST bytes can reset a Windows loopback socket
+        # before the browser receives the error. Never parse a rejected body.
+        if getattr(self, "_body_started", False) or "Transfer-Encoding" in self.headers:
+            return
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,5}", lengths[0]):
+            return
+        remaining = int(lengths[0])
+        if remaining > 65536:
+            return
+        deadline = time.monotonic() + 0.2
+        try:
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass  # The client has already gone away or stopped sending.
 
     def json(self, value):
         self.reply(200, json.dumps(value, ensure_ascii=False, allow_nan=False).encode(), "application/json; charset=utf-8")
@@ -336,7 +373,8 @@ class Handler(BaseHTTPRequestHandler):
             if code not in {"invalid_url", "invalid_key", "invalid_model", "invalid_name",
                             "key_required", "no_login", "unsupported", "active", "missing",
                             "conflict", "confirmation", "storage", "invalid_request", "python_required",
-                            "cli_missing", "login_failed", "quota_unavailable", "busy"}:
+                            "cli_missing", "login_failed", "quota_unavailable", "busy",
+                            "desktop_unavailable", "desktop_busy", "desktop_recovery"}:
                 code = "storage"
             return self.reply(400, code.encode("ascii"))
         except (BrokenPipeError, ConnectionResetError):
@@ -402,6 +440,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= limit:
             raise ValueError("Invalid request size.")
+        self._body_started = True
         while length:
             chunk = self.rfile.read(min(length, 65536))
             if not chunk:
@@ -437,42 +476,108 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def find_windows_app_browser():
-    candidates = [
-        shutil.which("msedge"),
-        os.path.join(os.environ.get("ProgramFiles(x86)") or "", "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(os.environ.get("ProgramFiles") or "", "Microsoft", "Edge", "Application", "msedge.exe"),
-        shutil.which("chrome"),
-        os.path.join(os.environ.get("ProgramFiles") or "", "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(os.environ.get("LOCALAPPDATA") or "", "Google", "Chrome", "Application", "chrome.exe"),
-    ]
-    return next((p for p in candidates if p and os.path.isfile(p)), None)
+    # Check known install folders first. Never resolve an executable against
+    # the current directory or let an offline PATH drive hide a later match.
+    roots = ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+    for vendor, product, exe in (("Microsoft", "Edge", "msedge.exe"), ("Google", "Chrome", "chrome.exe")):
+        candidates = [os.path.join(os.environ.get(k, ""), vendor, product, "Application", exe) for k in roots]
+        candidates.extend(os.path.join(path.strip('"'), exe) for path in os.get_exec_path() if path)
+        for path in candidates:
+            try:
+                if os.path.isabs(path) and os.path.isfile(path):
+                    return path
+            except OSError:
+                continue
+    return None
+
+
+def _windows_work_area():
+    """Return the work area of the monitor under the pointer, in logical pixels."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class MonitorInfo(ct.Structure):
+        _fields_ = [("size", wt.DWORD), ("monitor", wt.RECT), ("work", wt.RECT), ("flags", wt.DWORD)]
+
+    try:
+        user = ct.WinDLL("user32")
+        dpi_for_monitor = ct.WinDLL("shcore").GetDpiForMonitor
+        dpi_for_monitor.argtypes = (wt.HANDLE, ct.c_int, ct.POINTER(wt.UINT), ct.POINTER(wt.UINT))
+        user.MonitorFromPoint.argtypes = (wt.POINT, wt.DWORD)
+        user.MonitorFromPoint.restype = wt.HANDLE
+        user.GetMonitorInfoW.argtypes = (wt.HANDLE, ct.POINTER(MonitorInfo))
+        user.SetThreadDpiAwarenessContext.argtypes = (wt.HANDLE,)
+        user.SetThreadDpiAwarenessContext.restype = wt.HANDLE
+        # Query physical work bounds without changing DPI handling on the tray
+        # or server threads. Chromium's window-size switch expects DIPs.
+        previous = user.SetThreadDpiAwarenessContext(-3)  # PER_MONITOR_AWARE
+        if not previous:
+            return None
+        try:
+            pt = wt.POINT()
+            if not user.GetCursorPos(ct.byref(pt)):
+                return None
+            monitor = user.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+            info = MonitorInfo(ct.sizeof(MonitorInfo))
+            dx, dy = wt.UINT(), wt.UINT()
+            if not monitor or not user.GetMonitorInfoW(monitor, ct.byref(info)):
+                return None
+            if dpi_for_monitor(monitor, 0, ct.byref(dx), ct.byref(dy)) != 0 or not dx.value or not dy.value:
+                return None
+            rect = info.work  # excludes the taskbar on any edge
+            return (rect.right - rect.left) * 96 // dx.value, (rect.bottom - rect.top) * 96 // dy.value
+        finally:
+            user.SetThreadDpiAwarenessContext(previous)
+    except (AttributeError, OSError):
+        # Older Windows builds and noninteractive sessions can lack these APIs.
+        return None
+
+
+def _open_app_window(browser, url, area, explorer):
+    args = [browser, f"--app={url}"]
+    if area and min(area) > 24:
+        width = min(1160 if explorer else 488, area[0] - 24)
+        height = min(800, area[1] - 24)
+        args.append(f"--window-size={width},{height}")
+    options = ({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+               if IS_WINDOWS else {"start_new_session": True})
+    try:
+        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, **options)
+        if not IS_WINDOWS:
+            # A native launcher can exit immediately when its package is missing.
+            return child.wait(timeout=0.25) == 0
+    except subprocess.TimeoutExpired:
+        pass  # The browser process owns the new window.
+    except OSError:
+        return False
+    return True
 
 
 def open_dashboard_url(url, *, explorer=False):
     if IS_WINDOWS:
         browser = find_windows_app_browser()
-        if browser:
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-            size = "1160,800" if explorer else "450,780"
-            subprocess.Popen(
-                [browser, f"--app={url}", f"--window-size={size}"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=flags,
-            )
+        if browser and _open_app_window(browser, url, _windows_work_area(), explorer):
             return
-        if not webbrowser.open(url):
-            raise OSError("Unable to open the dashboard in a browser.")
-        return
-    opener = shutil.which("xdg-open")
-    if opener and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, start_new_session=True)
-    elif explorer:
-        if not webbrowser.open(url):
-            raise OSError("Unable to open the full dashboard in a browser.")
-    else:
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        if sys.platform.startswith("linux"):
+            import linux_app
+            browser = linux_app.app_browser()
+            if browser and _open_app_window(browser, url, linux_app.work_area(), explorer):
+                return
+        opener = shutil.which("xdg-open")
+        if opener and not os.environ.get("BROWSER"):
+            try:
+                subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                return
+            except OSError:
+                pass
+    elif not explorer:
         print("Open this URL in a browser on this machine:\n" + url)
+        return
+    if not webbrowser.open(url):
+        raise OSError("Unable to open the dashboard in a browser.")
 
 
 def open_local_report():

@@ -129,6 +129,7 @@ jobs:
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
           export CHROME_PATH="$(command -v google-chrome)"
           node tests/dashboard_smoke.cjs
+          node tests/explorer_smoke.cjs
           node tests/macos/account_controls.cjs
           AUH_TEST_PROGRAM="$AI_USAGE_HUB_DATA_DIR/program" node tests/desktop_smoke.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -163,6 +164,7 @@ jobs:
           .\Aster-Windows\scripts\windows\install.ps1 -NoLaunch -NoShortcuts
           $program = Join-Path $env:AI_USAGE_HUB_DATA_DIR "program"
           $entry = Join-Path $program "windows_app.py"
+          if (-not (Test-Path "$program\win_codex_restart.py")) { throw "Missing restart adapter" }
           if (-not (Test-Path "$program\assets\app.ico")) { throw "Missing application icon" }
           try {
               $url = & python -B $entry --url

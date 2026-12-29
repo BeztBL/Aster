@@ -122,7 +122,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(agent.read_bytes(), original)
 
     def test_login_item(self):
-        self.exercise("active", ["bootout", "bootstrap new", "open"])
+        self.exercise("active", ["bootout", "bootstrap new"])
         for case in ("fresh", "custom", "legacy", "unloaded", "disabled"):
             with self.subTest(case=case):
                 self.exercise(case, ["open"])

@@ -4,6 +4,16 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $DataDir  = if ($env:AI_USAGE_HUB_DATA_DIR) { $env:AI_USAGE_HUB_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "AIUsageHub" }
+# A previous install started by a packaged Codex session can live in the
+# package's LocalCache. Only reuse that specific location for a known install.
+if (-not $env:AI_USAGE_HUB_DATA_DIR -and -not (Test-Path -LiteralPath $DataDir)) {
+    $Cached = Join-Path $env:USERPROFILE "AppData\Local\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\AIUsageHub"
+    if ((Test-Path -LiteralPath "$Cached\program\windows_app.py" -PathType Leaf) -and
+        (Test-Path -LiteralPath "$Cached\program\desktop_app.py" -PathType Leaf) -and
+        (Test-Path -LiteralPath "$Cached\Accounts\accounts.json" -PathType Leaf)) {
+        $DataDir = $Cached
+    }
+}
 $ProgDir  = Join-Path $DataDir "program"
 
 function Find-Python39Plus {
@@ -30,7 +40,7 @@ if (-not (Test-Path $PywExe)) { $PywExe = $PyExe }
 
 $Files = @(
     "compat.py", "discovery.py", "gemini_usage.py", "codex_attribution.py", "engine.py",
-    "win_tray.py", "desktop_app.py", "windows_app.py", "pricing.default.json", "LICENSE",
+    "win_tray.py", "desktop_app.py", "windows_app.py", "win_codex_restart.py", "pricing.default.json", "LICENSE",
     "desktop_accounts.py", "desktop_codex.py", "accounts.js", "desktop_accounts.js", "desktop_accounts.css",
     "dashboard.html", "explorer.html", "desktop_bridge.js", "preferences.js", "cosmos.css",
     "assets\app.ico", "assets\app.png", "assets\orbit.jpg", "assets\alpine.jpg", "assets\frost.png"
@@ -41,7 +51,14 @@ foreach ($f in $Files) {
     }
 }
 if (Test-Path -LiteralPath (Join-Path $ProgDir "desktop_app.py")) {
-    & $PyExe -B (Join-Path $ProgDir "desktop_app.py") --stop
+    # Older launchers derive this directory from the caller's environment.
+    $PreviousDataDir = $env:AI_USAGE_HUB_DATA_DIR
+    try {
+        $env:AI_USAGE_HUB_DATA_DIR = $DataDir
+        & $PyExe -B (Join-Path $ProgDir "desktop_app.py") --stop
+    } finally {
+        $env:AI_USAGE_HUB_DATA_DIR = $PreviousDataDir
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not stop the previous version. Close AI Usage Hub and retry." }
 }
 

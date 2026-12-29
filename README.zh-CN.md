@@ -1,45 +1,49 @@
 <p align="center">
-  <img src="assets/app.png" width="76" height="76" alt="">
+  <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster</h1>
+<h1 align="center">Aster 2.0</h1>
+
+<p align="center"><strong>在本机查看 AI 编程用量、估算 API 费用，管理 Codex 账号和剩余额度。</strong></p>
 
 <p align="center">
-  <strong>统计 AI 编程用量，对比订阅月费和 API 费用，切换 Codex 账号。</strong><br>
-  macOS · Windows · Linux
+  <a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest">发布说明</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/blob/main/docs/installation.zh-CN.md">安装指南</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/blob/main/docs/usage.zh-CN.md">使用指南</a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong>
-  &nbsp; | &nbsp; <a href="#install"><strong>下载</strong></a>
-  &nbsp; · &nbsp; <a href="docs/installation.zh-CN.md">安装指南</a>
-  &nbsp; · &nbsp; <a href="docs/usage.zh-CN.md">使用指南</a>
+  <strong>下载</strong> &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-macOS-Universal.zip">macOS</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-Windows.zip">Windows</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz">Linux</a> &nbsp; · &nbsp;
+  <a href="#install">系统要求</a>
 </p>
 
-这个月哪个模型用得最多？同样的用量如果按 API 计费，要花多少钱？Aster 会在本机汇总已有的用量记录，**无需添加账号即可查看看板**。
+![Aster 宽屏主页。左侧是 Token 用量趋势和等效 API 费用，右侧是 Pro100 账号、额度与平台分布。](docs/images/v2/dashboard.zh-CN.jpg)
 
-![Aster 用量看板，展示用量趋势、等效 API 费用、模型排行与 Token 构成](assets/preview.png)
+<p align="center"><sub>图中使用模拟数据。242 万 Token 按 API 价格估算约为 39.42 美元，实际费用以账单为准。</sub></p>
 
-*图中为模拟数据。当天的 1,354 万 Token 按 API 单价估算约为 29.97 美元，实际扣费请以服务商账单为准。*
+## 从用量高峰查到具体会话
 
-## Aster 能做什么
+**打开看板无需登录。** Aster 汇总这台电脑上已有的 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 记录，也支持导入 xAI 账单 CSV。选择图表中的高峰时段，再按模型、会话或账号查看明细。筛选历史记录不会切换当前账号。
 
-- **汇总六个来源。** 自动读取 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 的本机记录，也支持导入 xAI 账单 CSV。
-- **对比订阅与按量计费。** 填入实际月费，就能与当月用量的等效 API 费用对比。换过套餐时，可以单独修改某个月的金额。
-- **管理 Codex 账号。** 查看剩余额度，在订阅账号和自定义 API 之间切换。筛选历史用量不会改变当前账号。
-- **查看额度更新时间。** 打开悬浮窗会检查当前订阅，展开账号列表会分别查询各订阅的 5 小时和每周剩余额度。查询失败时会标记旧数据，过了重置时间的数值会隐藏。自定义 API 不参与查询。
-- **查找用量高峰的原因。** 选定时段，按模型、会话或 Codex 账号查看明细。用量记录保存在本机。
+Windows 和 Linux 的新主页会随窗口宽度调整。小窗适合随时查看剩余额度，拉宽后可同时查看用量趋势、当前账号和各平台占比。macOS 保留原生菜单栏小窗。
+
+## 切换前先看剩余额度
+
+打开账号列表，核对账号名旁的套餐、5 小时和每周剩余额度。Aster 分别刷新各订阅，保留上次成功读取的时间。过了重置时间的数值会隐藏。自定义 API 需要填写服务地址和密钥，不参与订阅额度查询。
 
 <p align="center">
-  <img src="assets/compact.png" width="39%" alt="Aster 小窗，展示近期用量和订阅月费对比">
-  &nbsp;&nbsp;
-  <img src="assets/codex-accounts.png" width="39%" alt="Codex 账号菜单，展示各账号剩余额度和自定义 API 配置">
+  <img src="docs/images/v2/compact.zh-CN.jpg" width="47%" alt="小窗中的用量与额度">
+  &nbsp;
+  <img src="docs/images/v2/accounts.zh-CN.jpg" width="47%" alt="示例账号、套餐和重置时间">
 </p>
-<p align="center"><sub>用量小窗与账号切换菜单，截图使用示例账号。</sub></p>
 
 <a id="install"></a>
 
-## 下载 Aster
+## 下载 Aster 2.0
 
 | 系统 | 下载最新正式版 | 完整解压后运行 |
 | --- | --- | --- |
@@ -48,9 +52,11 @@
 | Linux · x86_64 与 ARM64 | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
 | macOS 13+ · 仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
-macOS 14 及以上需要切换账号时，请选 **Aster 通用版**。两个 Mac 版本均使用本地签名，未经 Apple 公证。升级前请退出旧版，原 AI Usage Hub 用量账本会继续沿用。
+两个 Mac 版本均使用本地签名，未经 Apple 公证。升级前请退出旧版，原 AI Usage Hub 用量账本会继续沿用。
 
 用量看板需要 Python 3.9 或更高版本。Windows 和 Linux 推荐 Python 3.11 及以上，使用 3.9–3.10 修改已有 Codex 配置时需安装 `tomli`。通过浏览器登录和刷新订阅额度需要可用的 Codex CLI。
+
+切换前请先保存工作并核对目标地址。Windows 版检测到兼容的 Codex 桌面端和可选的 `pywin32` 后会提供「切换并重启」。若需手动重启，请按确认窗口的提示操作。
 
 [安装与常见问题](docs/installation.zh-CN.md) · [安装包校验值](https://github.com/BeztBL/Aster/releases/latest/download/SHA256SUMS.txt) · [发布说明](https://github.com/BeztBL/Aster/releases/latest)
 

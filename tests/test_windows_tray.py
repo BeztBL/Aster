@@ -1,8 +1,28 @@
 """Exercise the real Win32 message loop without launching a browser or reading usage data."""
 import os
+from pathlib import Path
+import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import win_tray as tray
+
+
+class TrayClickTests(unittest.TestCase):
+    def test_double_click_generates_only_one_open(self):
+        accept = tray._tray_open_clicks(500)
+        with patch.object(tray.time, "monotonic", side_effect=[10, 10.1, 10.3, 10.6]):
+            self.assertTrue(accept(tray.WM_LBUTTONUP))
+            self.assertFalse(accept(tray.WM_LBUTTONDBLCLK))
+            self.assertFalse(accept(tray.WM_LBUTTONUP))
+            self.assertFalse(accept(tray.WM_RBUTTONUP))
+            self.assertTrue(accept(tray.WM_LBUTTONUP))
 
 
 @unittest.skipUnless(os.name == "nt", "Win32 message loop")
@@ -10,7 +30,6 @@ class WindowsTrayTests(unittest.TestCase):
     def test_tray_dispatches_open_ledger_and_quit(self):
         import ctypes
         from ctypes import wintypes
-        import win_tray as tray
 
         opened, report, quit_app = (threading.Event() for _ in range(3))
         user = ctypes.WinDLL("user32", use_last_error=True)
@@ -47,3 +66,7 @@ class WindowsTrayTests(unittest.TestCase):
             worker.join(3)
         self.assertTrue(quit_app.wait(3))
         self.assertFalse(worker.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()

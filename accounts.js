@@ -26,6 +26,7 @@
     : window.webkit?.messageHandlers?.bridge?.postMessage({action,value});
   const percent = n => Number.isFinite(n) ? Math.round(Math.max(0,Math.min(100,n))) : null;
   const type = a => a.kind === 'api' ? 'API' : t('订阅','Plan');
+  const visiblePlan = a => !masked && a?.kind === 'account' && typeof a.plan === 'string' ? a.plan.trim() : '';
   function label(a) {
     if (!masked && typeof a.label === 'string' && a.label.trim()) return a.label;
     return (a.kind === 'api' ? 'API' : t('账号','Account')) + ' ' + (accounts.indexOf(a) + 1);
@@ -117,15 +118,16 @@
 
   function describeTrigger(stats) {
     trigger.title = [t('切换 Codex 账号','Switch Codex account'),
-      trigger.querySelector('.as-name').textContent, ...stats].join(' · ');
+      trigger.querySelector('.as-name').textContent, trigger.querySelector('.as-type')?.textContent, ...stats].filter(Boolean).join(' · ');
     trigger.setAttribute('aria-label',trigger.title);
   }
   function drawTrigger() {
     const a = accounts.find(item => item.active);
     const name = a ? label(a) : !ready ? t('读取中…','Loading…') : t('选择账号','Choose account');
-    const switchLabel = t('切换','Switch');
+    const plan = esc(visiblePlan(a));
+    const switchLabel = window.AUHDesktop && ready && !accounts.length ? t('添加','Add') : t('切换','Switch');
     trigger.innerHTML = `<span class="as-ident"><span class="as-caption"><i class="${a ? 'as-online' : ''}"></i>Codex${a?.kind === 'api' ? ' · API' : ''}</span>
-      <span class="as-name">${esc(name)}</span>${a ? '<span class="as-fresh"></span>' : ''}</span>
+      <span class="as-who"><span class="as-name">${esc(name)}</span>${plan ? `<span class="as-type">${plan}</span>` : ''}</span>${a ? '<span class="as-fresh"></span>' : ''}</span>
       ${a ? meters(a) : ''}<span class="as-swap">${icon('swap')}<span>${switchLabel}</span></span>`;
     if (!a) describeTrigger([]);
   }
@@ -135,9 +137,11 @@
     const oldTop = list.scrollTop;
     find('asTitle').textContent = t('切换 Codex 账号','Switch Codex account');
     find('asHint').textContent = window.AUHDesktop
-      ? t('下方显示剩余额度。切换后请重新打开 Codex。','Quotas show remaining usage. Reopen Codex after switching.')
+      ? t('切换前会请你确认。仅订阅账号支持额度查询。','Review before switching. Quotas are available for subscriptions only.')
       : t('下方显示剩余额度。切换前会请你确认重启 Codex。','Quotas show remaining usage. You’ll confirm before Codex restarts.');
-    find('asManage').innerHTML = icon('manage') + t('管理账号','Manage accounts');
+    const empty = !!window.AUHDesktop && ready && !accounts.length;
+    find('asHint').hidden = empty;
+    find('asManage').innerHTML = icon('manage') + (empty ? t('添加账号','Add account') : t('管理账号','Manage accounts'));
     find('asRefresh').title = t('刷新额度','Refresh quotas');
     find('asClose').title = t('关闭','Close');
     for (const id of ['asRefresh','asClose']) find(id).setAttribute('aria-label',find(id).title);
@@ -147,14 +151,19 @@
     find('asManage').disabled = busy;
     list.innerHTML = accounts.map((a,index) => {
       const name = esc(label(a));
-      const plan = !masked && typeof a.plan === 'string' && a.plan.trim() ? esc(a.plan) : type(a);
+      const plan = esc(visiblePlan(a) || type(a));
       const action = a.active ? `<span class="as-current">${icon('check')}${t('当前','Active')}</span>` :
         `<button type="button" data-choose="${index}" aria-label="${t('切换到','Switch to')} ${name}" ${busy ? 'disabled' : ''}>${t('切换','Switch')}</button>`;
-      return `<div class="as-item ${a.active ? 'as-active' : ''}">
+      return `<div class="as-item ${a.kind === 'api' ? 'as-api' : 'as-subscription'} ${a.active ? 'as-active' : ''}">
         <div class="as-label"><span class="as-avatar">${icon(a.kind === 'api' ? 'api' : 'user')}</span>
-          <span class="as-name" title="${name}">${name}</span><span class="as-type" title="${type(a)}">${plan}</span>${action}</div>
+          <span class="as-name" title="${name}">${name}</span><span class="as-type" title="${plan}">${plan}</span>${action}</div>
         ${meters(a,true)}<div class="as-fresh"></div></div>`;
     }).join('') || `<div class="as-empty">${ready ? t('在「管理账号」中添加账号或 API 配置。','Open Manage accounts to add an account or API profile.') : t('正在读取账号…','Loading accounts…')}</div>`;
+    if (empty) {
+      list.innerHTML = `<div class="as-empty">${icon('user')}<strong>${t('还没有保存的账号','No saved accounts yet')}</strong>
+        <span>${t('保存当前订阅登录，或输入服务地址和 API Key。已有的 API 密钥不会自动导入。',
+          'Save a subscription login or enter a URL and API key. Existing API keys are not imported automatically.')}</span></div>`;
+    }
     list.querySelectorAll('[data-choose]').forEach(button => {
       button.profileId = accounts[Number(button.dataset.choose)].id;
     });
@@ -217,7 +226,11 @@
   dialog.onclick = e => { if (e.target === dialog) closePicker(); };
   find('asClose').onclick = closePicker;
   find('asRefresh').onclick = () => post('accountRefresh');
-  find('asManage').onclick = () => { closePicker(); post('accountManage'); };
+  find('asManage').onclick = () => {
+    closePicker();
+    if (window.AsterDesktopAccounts && ready && !accounts.length) window.AsterDesktopAccounts.add();
+    else post('accountManage');
+  };
   list.onclick = event => {
     const button = event.target.closest('[data-choose]');
     if (!button || busy) return;

@@ -96,6 +96,7 @@ python3 engine.py --import-xai-csv "usage.csv" # 导入 xAI 统一账单
 | `AI_USAGE_HUB_DSH_SESSIONS` | 指定 DeepSeek 会话目录。 |
 | `AI_USAGE_HUB_DATA_DIR` | 修改命令行及 Windows、Linux 桌面端的数据目录。macOS 原生应用会将自己的 Application Support 路径传给引擎。 |
 | `AI_USAGE_HUB_OFFLINE=1` | 禁止下载价格，使用 `--sync-or` 时也生效。登录、刷新额度和 Codex 请求仍可联网。 |
+| `AI_USAGE_HUB_MANUAL_RESTART=1` | Windows 上关闭可选的自动重启。 |
 | `AI_USAGE_HUB_PRIVACY=1` | 启用上文所述的界面及报告脱敏。 |
 
 ## 桌面架构与源码索引
@@ -105,6 +106,7 @@ python3 engine.py --import-xai-csv "usage.csv" # 导入 xAI 统一账单
 | [engine.py](../engine.py)、[gemini_usage.py](../gemini_usage.py)、[compat.py](../compat.py) | 更新账本、解析用量、估价、生成报告，提供文件锁及 Zstandard 和 TOML 兼容处理。 |
 | [Sources/main.m](../Sources/main.m)、[Sources/Accounts/](../Sources/Accounts/) | macOS 原生 Cocoa 菜单栏、适配刘海屏的小窗、WKWebView 通信桥，以及完整版的 Swift 账号管理。 |
 | [desktop_app.py](../desktop_app.py)、[win_tray.py](../win_tray.py)、[desktop_bridge.js](../desktop_bridge.js) | Windows 和 Linux 在 `127.0.0.1` 上提供本机服务，API 调用需认证。Windows 另有原生托盘图标。 |
+| [linux_app.py](../linux_app.py), [win_codex_restart.py](../win_codex_restart.py) | Linux 默认浏览器与可用屏幕尺寸探测，Windows 商店版桌面端的可选重启。 |
 | [desktop_accounts.py](../desktop_accounts.py)、[desktop_codex.py](../desktop_codex.py) | Windows 和 Linux 的账号存储、切换确认，以及用于登录和刷新额度的隔离式 CLI 会话。 |
 | [dashboard.html](../dashboard.html)、[explorer.html](../explorer.html)、[preferences.js](../preferences.js)、[cosmos.css](../cosmos.css) | 中英双语小窗和完整看板、订阅设置、外观及实时预览。 |
 | [scripts/](../scripts/)、[tests/](../tests/) | 各平台安装脚本、打包工具与回归测试。参见[安装说明](installation.zh-CN.md)与[贡献指南](../CONTRIBUTING.md)。 |

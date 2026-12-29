@@ -2,7 +2,7 @@
 
 # Codex account switching checks
 
-These five scenarios cover history filters, cancellation, failed writes, usage attribution and switching after sign-out. They use sample data or temporary directories and require no live sign-in. Each link points to a fixed version of the test.
+These seven scenarios cover filters, cancellation, failed writes, attribution, switching after sign-out, plan labels and configuration changes. They use sample data or temporary directories and require no live sign-in. Historical checks link to the version they describe.
 
 ## 1. Does filtering history change the active account?
 
@@ -38,17 +38,6 @@ The [Windows and Linux test](https://github.com/BeztBL/Aster/blob/7ce90ebea94636
 
 The [attribution test](https://github.com/BeztBL/Aster/blob/7ce90ebea9463611af85995d2b0ba4e9169314eb/tests/test_codex_attribution.py#L256-L266) also checks that 20 tokens are marked as inferred. Real logs may lack account information. Check the evidence in **Activity** to see how Aster assigned a record.
 
-## Run the checks locally
-
-Run these commands from the repository root. The desktop and dashboard tests need Node.js, Playwright and Chromium. Set `CHROME_PATH` to use an existing browser. See [Contributing](../CONTRIBUTING.md#aster-account-changes) for the native macOS checks.
-
-```sh
-python3 -m unittest discover -s tests -p 'test_desktop_accounts.py'
-python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
-node tests/desktop_smoke.cjs
-node tests/dashboard_smoke.cjs
-```
-
 ## 5. Can I switch after Codex signs out?
 
 **Try it.** Start with a saved test subscription and review a switch to a second profile. Remove the simulated login file before confirming. Repeat with an empty sign-out record, then with a different login or a manually entered API key.
@@ -56,3 +45,23 @@ node tests/dashboard_smoke.cjs
 **Expected.** The first two cases allow the confirmed switch and preserve the saved source profile. A different login or a manual key interrupts the switch and stays intact.
 
 [macOS lifecycle](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/macos/AccountLifecycle.swift) · [Windows and Linux](https://github.com/BeztBL/Aster/blob/v1.9.3/tests/test_desktop_accounts.py)
+
+## 6. Can plans and quotas refresh independently?
+
+Use sample subscriptions with `prolite` and `plus`, then time out one plan lookup. Expect distinct Pro100 and Plus labels and retain successfully read limits. API profiles should have no subscription meters. [Quota and timeout tests](../tests/test_desktop_codex.py) · [Native UI tests](../tests/macos/AccountWindows.swift)
+
+## 7. Can I switch after editing unrelated settings?
+
+Insert `notify` after Aster’s marker and convert the sample file to Windows line endings. The switch should preserve the setting. Changing the managed endpoint, key or model instead should stop the switch and preserve the files. [Configuration tests](../tests/test_desktop_accounts.py) · [Windows restart tests](../tests/test_windows_restart.py)
+
+## Run the checks locally
+
+Run these commands from the repository root. The desktop and dashboard tests need Node.js, Playwright and Chromium. Set `CHROME_PATH` to use an existing browser. See [Contributing](../CONTRIBUTING.md#aster-account-changes) for the native macOS checks.
+
+```sh
+python3 -m unittest discover -s tests -p 'test_desktop*.py'
+python3 -m unittest discover -s tests -p 'test_windows*.py'
+python3 -m unittest discover -s tests -p 'test_codex_attribution.py'
+node tests/desktop_smoke.cjs
+node tests/dashboard_smoke.cjs
+```

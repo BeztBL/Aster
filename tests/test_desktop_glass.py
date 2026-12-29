@@ -7,7 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlsplit
 from urllib.request import Request
@@ -116,7 +116,8 @@ class DesktopGlassTests(unittest.TestCase):
     def test_windows_explorer_uses_private_fragment_and_larger_app_window(self):
         selection = {"scope": "codex", "account": "api:local:1a", "range": "all", "gran": "all_1d",
                      "view": "grid", "metric": "usd", "section": "settings"}
-        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe"), \
+        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe",
+                            _windows_work_area=lambda: (1920, 1040)), \
                 patch.object(desktop.subprocess, "Popen") as spawn:
             self.assertEqual(self.api("open-explorer", selection), {"opened": True})
             args = spawn.call_args.args[0]
@@ -130,7 +131,75 @@ class DesktopGlassTests(unittest.TestCase):
                 self.request("/api/open-explorer", bad, status=400)
             self.assertEqual(spawn.call_count, 1)
             desktop.open_dashboard_url(self.base)
-            self.assertIn("--window-size=450,780", spawn.call_args.args[0])
+            self.assertIn("--window-size=488,800", spawn.call_args.args[0])
+
+
+class WindowSizingTests(unittest.TestCase):
+    def test_work_area_scales_and_restores_context_on_error(self):
+        import ctypes
+        user, shcore = Mock(), Mock()
+        user.SetThreadDpiAwarenessContext.return_value = 0x100000001
+        user.MonitorFromPoint.return_value = 0x100000002
+        user.GetCursorPos.side_effect = lambda pt: setattr(pt._obj, "x", -1900) or 1
+
+        def info(monitor, ptr):
+            self.assertEqual(monitor, 0x100000002)
+            work = ptr._obj.work
+            # A display to the left of the primary, with a left-side taskbar.
+            work.left, work.right, work.top, work.bottom = -1872, 0, 0, 1080
+            return 1
+
+        def dpi(monitor, kind, x, y):
+            self.assertEqual((monitor, kind), (0x100000002, 0))
+            x._obj.value = y._obj.value = 144
+            return 0
+
+        user.GetMonitorInfoW.side_effect = info
+        shcore.GetDpiForMonitor.side_effect = dpi
+        with patch.object(ctypes, "WinDLL", create=True, side_effect={"user32": user, "shcore": shcore}.get):
+            self.assertEqual(desktop._windows_work_area(), (1248, 720))
+            self.assertEqual(user.MonitorFromPoint.call_args.args[0].x, -1900)
+            shcore.GetDpiForMonitor.side_effect = OSError()
+            self.assertIsNone(desktop._windows_work_area())
+        self.assertEqual(user.SetThreadDpiAwarenessContext.call_args_list,
+                         [call(-3), call(0x100000001)] * 2)
+
+    def test_window_size_on_small_work_areas_and_unknown_displays(self):
+        url = "http://127.0.0.1:10000/"
+        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "chrome.exe"), \
+                patch.object(desktop.subprocess, "Popen") as spawn:
+            for area, normal, large in [((1092, 582), "488,558", "1068,558"),  # 1366x728 at 125%
+                                        ((400, 720), "376,696", "376,696"),
+                                        (None, None, None)]:
+                with patch.object(desktop, "_windows_work_area", return_value=area):
+                    for explorer, size in [(False, normal), (True, large)]:
+                        desktop.open_dashboard_url(url, explorer=explorer)
+                        expected = ["chrome.exe", "--app=" + url]
+                        if size:
+                            expected.append("--window-size=" + size)
+                        self.assertEqual(spawn.call_args.args[0], expected)
+
+    def test_unreadable_browser_path_and_failed_launch_fall_back(self):
+        paths = [str(ROOT / "locked"), str(ROOT / "browser")]
+        browser = os.path.join(paths[1], "msedge.exe")
+
+        def readable(file):
+            self.assertTrue(os.path.isabs(file))
+            if file.startswith(paths[0]):
+                raise PermissionError("locked drive")
+            return file == browser
+
+        with patch.dict(os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": "", "LOCALAPPDATA": ""}), \
+                patch.object(os, "get_exec_path", return_value=[".", *paths]), \
+                patch.object(os.path, "isfile", side_effect=readable):
+            self.assertEqual(desktop.find_windows_app_browser(), browser)
+
+        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: browser,
+                            _windows_work_area=lambda: None), \
+                patch.object(desktop.subprocess, "Popen", side_effect=PermissionError()), \
+                patch.object(desktop.webbrowser, "open", return_value=True) as fallback:
+            desktop.open_dashboard_url("http://127.0.0.1:10000/")
+            fallback.assert_called_once_with("http://127.0.0.1:10000/")
 
 
 if __name__ == "__main__":

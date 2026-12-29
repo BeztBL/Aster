@@ -47,9 +47,15 @@
 
 如未安装 Python，可运行 `winget install Python.Python.3.12`。双击解压目录中的 `Install_AIUsageHub_Windows.bat`。安装完成后，桌面与开始菜单会出现快捷方式。单击系统托盘图标打开小窗，再选择完整看板或个性化设置。Aster 优先使用 Edge 或 Chrome 的独立应用窗口，找不到时会用默认浏览器打开。
 
+**Windows 自动重启为可选功能。** 使用默认 Codex 目录时，如果安装了受支持的商店版桌面应用，并且 Aster 使用的 Python 可加载 `pywin32`，确认按钮会显示「切换并重启」。缺少这些条件时仍可手动切换。可在启动前设置 `AI_USAGE_HUB_MANUAL_RESTART=1`，始终手动重启。
+
+如果之前从打包版 Codex 中安装过 Aster，程序可能保存在其 LocalCache 下。升级前可查看快捷方式的「起始位置」，`program` 的上一级就是数据目录。若有多套安装，请把 `AI_USAGE_HUB_DATA_DIR` 指向要保留的那一套，再安装。
+
 ### Linux
 
 在解压后的 `Aster-Linux` 目录中打开终端，运行 `sh install.sh`。安装程序会创建桌面启动项，并在浏览器中打开本地看板。仅安装而暂不打开看板时，运行 `sh install.sh --no-launch`。
+
+Aster 会把安装时选择的 Python 和数据目录写入启动器。在 Wayland 和 X11 下，若默认浏览器是支持的 Chrome、Chromium、Edge 或 Brave，Aster 会尝试打开独立窗口。可选的 GDK 3 能帮助它按屏幕可用空间设置尺寸。其他浏览器沿用桌面的默认打开方式。已设置 `BROWSER` 时会优先使用该设置。
 
 ## 常见问题
 

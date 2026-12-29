@@ -14,7 +14,7 @@ from urllib.request import Request
 
 import desktop_app as app
 import desktop_codex as codex
-from desktop_accounts import AccountError
+from desktop_accounts import AccountError, _tomllib
 
 LOGIN = b'{"tokens":{"account_id":"demo-account","access_token":"synthetic-access"}}'
 FAKE_CLI = """
@@ -48,6 +48,16 @@ class AccountServiceTests(unittest.TestCase):
         self.service = codex.AccountService(Path(root.name) / 'data', self.home)
         self.addCleanup(self.service.close)
 
+    def test_cli_skips_an_unavailable_path_directory(self):
+        folder = self.home.parent / "available"
+        folder.mkdir()
+        exe = folder / ("codex.exe" if os.name == "nt" else "codex")
+        exe.write_bytes(b"fixture")
+        exe.chmod(0o700)
+        with patch.dict(os.environ, CODEX_CLI_PATH="", PATH=os.pathsep.join(
+                (str(self.home.parent / "locked"), str(folder)))):
+            self.assertEqual(codex.codex_executable(), str(exe))
+
     def test_isolated_login_and_quota(self):
         popen = subprocess.Popen
         def fake(command, **kwargs):
@@ -74,6 +84,65 @@ class AccountServiceTests(unittest.TestCase):
             self.assertIn(b'synthetic-refreshed', self.service.store.profile_auth(account['id']))
             self.assertFalse(self.home.exists())
 
+    @unittest.skipUnless(_tomllib, "Needs a compatible TOML reader")
+    def test_isolated_cli_inherits_only_the_explicit_system_proxy_preference(self):
+        self.home.mkdir()
+        config = self.home / "config.toml"
+        config.write_text('notify = ["custom-hook"]\nmodel_provider = "external"\n'
+                          '[features]\nrespect_system_proxy = true\n'
+                          '[model_providers.external]\nexperimental_bearer_token = "example-private-key"\n',
+                          encoding="utf-8")
+        original = config.read_bytes()
+        popen = subprocess.Popen
+        def fake(command, **kwargs):
+            private = (Path(kwargs["cwd"]) / "config.toml").read_text(encoding="utf-8")
+            self.assertEqual(_tomllib.loads(private), dict(
+                cli_auth_credentials_store="file", analytics=dict(enabled=False),
+                features=dict(respect_system_proxy=True)))
+            return popen([sys.executable, "-c", FAKE_CLI, *command[1:]], **kwargs)
+
+        with patch.object(codex, 'codex_executable', return_value='mock-codex'), \
+             patch.object(subprocess, 'Popen', side_effect=fake):
+            snapshot = self.service.handle(dict(action="login"))
+            if snapshot["login"] == "pending":
+                self.service.login[0].wait(timeout=10)
+                snapshot = self.service.handle(dict(action="loginStatus"))
+            self.assertEqual(snapshot["login"], "complete")
+            self.assertEqual(self.service.handle(dict(action="refresh"))["accounts"][0]["five"], 75)
+        self.assertEqual(config.read_bytes(), original)
+        for source, expected in (('respect_system_proxy = false', False),
+                                 ('[features]\nrespect_system_proxy = "true"', None),
+                                 ('[other]\nrespect_system_proxy = true', None),
+                                 ('invalid', None)):
+            config.write_text(source, encoding="utf-8")
+            self.assertIs(self.service.store.system_proxy(), expected)
+
+    def test_optional_plan_timeout_still_returns_usable_quota(self):
+        script = FAKE_CLI.replace("planType='plus'", "planType=None")
+        popen = subprocess.Popen
+        def fake(command, **kwargs):
+            return popen([sys.executable, "-c", script, *command[1:]], **kwargs)
+
+        started = time.monotonic()
+        with patch.object(subprocess, 'Popen', side_effect=fake):
+            limits, _ = codex._quota("mock-codex", LOGIN)
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertEqual(limits["primary"]["usedPercent"], 25)
+        self.assertIsNone(limits.get("planType"))
+
+    @unittest.skipUnless(os.name == "posix", "Private CLI sessions are POSIX-only")
+    def test_stopping_cli_wrapper_closes_inherited_stdout(self):
+        import select
+        child = "import time; print('ready', flush=True); time.sleep(10)"
+        wrapper = ("import subprocess,sys,time; "
+                   f"subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(10)")
+        with subprocess.Popen([sys.executable, "-c", wrapper], start_new_session=True,
+                              stdout=subprocess.PIPE) as process:
+            self.assertEqual(process.stdout.readline(), b"ready\n")
+            codex._stop(process)
+            self.assertTrue(select.select([process.stdout], [], [], 2)[0])
+            self.assertEqual(process.stdout.read(), b"")
+
     def _poll(self, scope="active"):
         return self.service.handle(dict(action="pollQuota", scope=scope))["accounts"]
 
@@ -94,7 +163,7 @@ class AccountServiceTests(unittest.TestCase):
         self.service.handle(dict(action="save", baseURL="https://test.invalid", key="not-real"))
         limits = dict(primary=dict(windowDurationMins=300, usedPercent=40))
         with patch.object(codex, 'codex_executable', return_value='mock'), \
-             patch.object(codex, '_quota', side_effect=lambda _, auth: (limits, auth)) as quota:
+             patch.object(codex, '_quota', side_effect=lambda _, auth, proxy: (limits, auth)) as quota:
             first = self._poll()
             self.assertEqual([a.get("refreshing", False) for a in first], [True, False, False])
             self.assertEqual(self._settled()[0]["five"], 60)
@@ -117,7 +186,7 @@ class AccountServiceTests(unittest.TestCase):
             self.assertEqual(rows[1]["five"], 60)
             self.assertFalse(self._poll("all")[1]["refreshing"])
             self.assertEqual(quota.call_count, 4)
-            quota.side_effect = lambda _, auth: (limits, auth)
+            quota.side_effect = lambda _, auth, proxy: (limits, auth)
             self.service.next_read.clear()
             self._poll("all")
             renewed = self._settled()
@@ -133,12 +202,33 @@ class AccountServiceTests(unittest.TestCase):
         def pick(named, fallback):
             return codex._codex_limits(dict(rateLimitsByLimitId=dict(codex=named), rateLimits=fallback))
         self.assertIs(pick(main, legacy), main)
+        self.assertEqual(pick(main, dict(legacy, planType="prolite")), dict(main, planType="prolite"))
+        self.assertIs(pick(main, dict(foreign, planType="plus")), main)
+        self.assertEqual(pick(dict(main, planType="pro"), dict(legacy, planType="plus"))["planType"], "pro")
         for unusable in (None, True, foreign, dict(planType="plus"),
                          dict(primary=dict(five, resetsAt=0)), dict(primary=dict(five, usedPercent=-1)),
                          dict(secondary=dict(week, durationMinutes=60))):
             self.assertIs(pick(unusable, legacy), legacy)
             with self.assertRaisesRegex(AccountError, "quota_unavailable"):
                 pick(unusable, foreign)
+
+    def test_missing_plan_uses_only_the_same_cli_chatgpt_account(self):
+        for account, expected in ((dict(type="chatgpt", planType="pro_lite"), "prolite"),
+                                  (dict(type="apiKey", planType="pro"), None),
+                                  (None, None)):
+            extra = """
+    request = json.loads(input())
+    assert request == dict(id=3, method='account/read', params=dict(refreshToken=False))
+    print(json.dumps(dict(id=3,result=dict(account=%r))),flush=True)
+""" % account
+            script = FAKE_CLI.replace("planType='plus'", "planType=None").replace("    time.sleep(10)", extra)
+            popen = subprocess.Popen
+            def fake(command, **kwargs):
+                return popen([sys.executable, "-c", script, *command[1:]], **kwargs)
+            with self.subTest(account=account), patch.object(subprocess, "Popen", side_effect=fake):
+                limits, _ = codex._quota("mock-codex", LOGIN)
+                self.assertEqual(limits.get("planType"), expected)
+                self.assertEqual(limits["primary"]["usedPercent"], 25)
 
     def test_reopen_reset_and_corrected_login(self):
         self.home.mkdir()
@@ -177,7 +267,7 @@ class AccountServiceTests(unittest.TestCase):
         two = self.service.store.import_login(LOGIN.replace(b"demo-account", b"second"))["accounts"][1]["id"]
         started, finish = threading.Event(), threading.Event()
 
-        def reader(_, auth):
+        def reader(_, auth, proxy):
             if auth == LOGIN:
                 started.set()
                 if not finish.wait(timeout=5):
@@ -208,7 +298,7 @@ class AccountServiceTests(unittest.TestCase):
             self.assertNotIn(one.encode(), self.service.store.usage.read_bytes())
 
     def test_cancel_and_shutdown(self):
-        def fake(binary, home, login):
+        def fake(binary, home, login, system_proxy):
             return subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], cwd=home)
         with patch.object(codex, 'codex_executable', return_value='mock'), patch.object(codex, '_start', fake):
             for close in (False, True):

@@ -19,7 +19,7 @@ for platform in Windows Linux; do
 done
 win="$stage/Aster-Windows"
 mkdir -p "$win/scripts/windows"
-cp windows_app.py Install_AIUsageHub_Windows.bat "$win/"
+cp windows_app.py win_codex_restart.py Install_AIUsageHub_Windows.bat "$win/"
 cp assets/app.ico "$win/assets/"
 cp scripts/windows/{install,uninstall}.ps1 "$win/scripts/windows/"
 linux="$stage/Aster-Linux"

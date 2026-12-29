@@ -201,7 +201,9 @@ struct SwitchWindow: View {
                 : model.copy("请保持 Aster 运行，等待切换完成。", "Keep Aster open until the switch finishes.", "Lascia aperto Aster fino al termine del cambio."))
                 .foregroundStyle(AsterStyle.muted)
         case .complete:
-            Text(model.copy("新账号已生效。可以回到 Codex 继续使用。", "The selected account is active. You can return to Codex.", "Account attivo. Puoi tornare a Codex."))
+            Text(model.copy("新账号已生效。若旧会话仍提示 401，请新建对话，旧会话可能仍使用之前的服务。",
+                            "Account switched. If an older chat returns 401, start a new chat. The old one may still use the previous provider.",
+                            "Account attivo. Se una chat precedente mostra 401, aprine una nuova. La vecchia chat potrebbe usare ancora il servizio precedente."))
         case .failed(let error):
             Text(failure(error)).foregroundStyle(AsterStyle.warm)
         }

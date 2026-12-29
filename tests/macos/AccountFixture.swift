@@ -89,7 +89,7 @@ enum AccountFixture {
         func readSubscription(credential: Data, expectedAccountID: String?,
                               expectedEmail: String?) async throws -> LiveSubscription {
             LiveSubscription(activeUntil: Date().addingTimeInterval(14 * 86_400),
-                             planType: expectedAccountID == "fixture-Studio" ? "pro" : "plus",
+                             planType: expectedAccountID == "fixture-Studio" ? "prolite" : "plus",
                              isActive: true, willRenew: true, isDelinquent: false, fetchedAt: Date())
         }
 

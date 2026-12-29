@@ -27,6 +27,26 @@ class AccountError(Exception):
     """Only fixed, non-sensitive codes may cross the desktop bridge."""
 
 
+# Do not pass arbitrary provider strings to the browser or infer a tier from
+# the quota size. Store the canonical CLI value and format only for display.
+_PLAN_LABELS = {
+    "free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro",
+    "prolite": "Pro100", "promax": "Pro Max", "team": "Team",
+    "business": "Business", "enterprise": "Enterprise", "edu": "Edu",
+}
+
+
+def plan_type(value):
+    if not isinstance(value, str):
+        return None
+    key = value.strip().lower()
+    if key in ("pro_lite", "pro-lite", "pro lite", "pro100", "pro_100", "pro-100", "pro 100"):
+        return "prolite"
+    if key in ("pro_max", "pro-max", "pro max"):
+        return "promax"
+    return key if key in _PLAN_LABELS else None
+
+
 def _check(ok, code="conflict"):
     if not ok:
         raise AccountError(code)
@@ -125,6 +145,10 @@ class _Changes:
                     _check(_read(path) == self.before[path])
                     _replace(path, raw)
                     written.append(path)
+            # An external client can replace an earlier file while the
+            # remaining files are being committed. Never report that switch
+            # as successful, or overwrite the external edit during rollback.
+            _check(all(_read(path) == raw for path, raw in self.pending.items()))
         except Exception:
             for path in reversed(written):
                 try:
@@ -256,6 +280,34 @@ def _parse(text):
         raise AccountError("conflict") from None
 
 
+def _matches_route(config, row):
+    """Check the default CLI profile too. It can override top-level settings."""
+    name = config.get("profile")
+    overrides = {}
+    if name is not None:
+        profiles = config.get("profiles")
+        if not isinstance(name, str) or not isinstance(profiles, dict):
+            return False
+        overrides = profiles.get(name)
+        if not isinstance(overrides, dict):
+            return False
+
+    def setting(key, default=None):
+        return overrides.get(key, config.get(key, default))
+
+    provider = row.get("apiProvider")
+    if setting("model_provider", "openai") != (provider or "openai"):
+        return False
+    if provider:
+        return not row.get("apiModel") or setting("model") == row["apiModel"]
+    # A subscription uses a file login and the built-in OpenAI route.
+    # Don't redirect it through a hand-configured OpenAI-compatible gateway.
+    providers = setting("model_providers", {})
+    return (setting("cli_auth_credentials_store", "file") == "file"
+            and setting("openai_base_url") in (None, "https://api.openai.com/v1", "https://api.openai.com/v1/")
+            and isinstance(providers, dict) and "openai" not in providers)
+
+
 def _settings(original, profile, token):
     """Overlay a small set of top-level keys and one private provider table.
 
@@ -283,6 +335,7 @@ def _settings(original, profile, token):
         if config.get("cli_auth_credentials_store", "file") != "file":
             settings["cli_auth_credentials_store"] = "file"
     if not settings:
+        _check(_matches_route(config, profile))
         return original, None
     head = "# Aster: " + profile["id"] + "\n"
     displaced = {}
@@ -298,6 +351,7 @@ def _settings(original, profile, token):
         config[key] = value
         head += key + " = " + json.dumps(value) + "\n"
     result = head + text + table
+    _check(_matches_route(config, profile))
     if _tomllib:
         _check(_parse(result) == config)
     # Only a digest of the provider block is needed to reverse it.
@@ -317,26 +371,57 @@ def _restore(state, current):
     # provider, credentials or model selection without the user's knowledge.
     _check(current is not None)
     text = current.decode("utf-8")
-    parsed = _parse(text)
-    _check(text.startswith(patch["prefix"]))
-    text = text[len(patch["prefix"]):]
+    expected = _parse(text)
+    # Codex can insert top-level settings before the Aster comment or
+    # between its lines. Remove only the exact lines saved at activation.
+    head = patch["prefix"]
     if patch["provider"]:
-        marker = "\n[model_providers." + patch["provider"] + "]\n"
-        start = text.find(marker)
-        end = start + patch["tableSize"]
-        _check(start >= 0 and _digest(text[start:end].encode()) == patch["tableHash"])
-        _check(not text[end:].strip() or text[end:].lstrip().startswith("["))
+        _check(expected.get("model_provider") == patch["provider"])
+    _check(text.count(head.partition("\n")[0]) == 1)
+    cursor = 0
+    for line in head.splitlines():
+        match = re.compile("^" + re.escape(line) + r"\r?\n", re.M).search(text, cursor)
+        _check(match is not None)
+        cursor = match.start()
+        # An unfinished multiline string or array can contain lookalike lines.
+        _parse(text[:cursor])
+        text = text[:cursor] + text[match.end():]
+    for key, value in _parse(head).items():
+        _check(expected.pop(key, None) == value)
+    if patch["provider"]:
+        provider = patch["provider"]
+        marker = re.search(r"\r?\n" + re.escape("[model_providers." + provider + "]") + r"\r?\n", text)
+        _check(marker is not None)
+        # The saved table always uses LF. A Windows editor can rewrite the
+        # line endings, so measure in LF characters but splice the raw text.
+        start = end = marker.start()
+        remaining = patch["tableSize"]
+        while remaining > 0:
+            lf = text.find("\n", end)
+            _check(lf >= 0)
+            remaining -= len(text[end:lf + 1].replace("\r\n", "\n"))
+            end = lf + 1
+        table = text[start:end].replace("\r\n", "\n")
+        _check(remaining == 0 and _digest(table.encode()) == patch["tableHash"])
+        providers = expected.get("model_providers")
+        _check(isinstance(providers, dict) and providers.pop(provider, None) ==
+               _parse(table)["model_providers"][provider])
         prefix, suffix = text[:start], text[end:]
         if suffix and prefix and not prefix.endswith("\n"):
-            prefix += "\n"
+            prefix += "\r\n" if text.startswith("\r\n", start) else "\n"
         text = prefix + suffix
     for marker, previous in patch["displaced"].items():
         _check(text.count(marker) == 1)
+        # Older and current overlays save the original CR with the line.
+        if previous.endswith("\r") and marker + "\r\n" in text:
+            previous = previous[:-1]
         text = text.replace(marker, previous)
+        expected.update(_parse(previous + "\n"))
     restored = _parse(text)
-    if patch["provider"]:
-        _check(patch["provider"] not in restored.get("model_providers", {}))
-        _check(parsed.get("model_provider") == patch["provider"])
+    # Aster's table can be the sole reason TOML created this parent.
+    if patch["provider"] and not providers and "model_providers" not in restored:
+        del expected["model_providers"]
+    _check(restored == expected)
     return text.encode() if text or original is not None else None
 
 
@@ -356,6 +441,7 @@ class DesktopAccounts:
         self.auth = Path(codex_home) / "auth.json"
         self.config = Path(codex_home) / "config.toml"
         self.approval = None
+        self.apply_with_restart = None
 
     def _load(self, tx):
         for folder in (self.base, self.files):
@@ -404,6 +490,35 @@ class DesktopAccounts:
                 pass
         return None
 
+    def system_proxy(self):
+        """Only forward the explicit proxy preference to the isolated CLI."""
+        try:
+            config = _parse((_read(self.config) or b"").decode("utf-8"))
+            features = config.get("features", {})
+            flag = features.get("respect_system_proxy", config.get("respect_system_proxy"))
+            return flag if isinstance(flag, bool) else None
+        except (AccountError, OSError, AttributeError, ValueError):
+            return None
+
+    def _current(self, row):
+        # The registry records the last selection. A manual login or provider
+        # edit can invalidate it without notifying this dashboard.
+        try:
+            raw = _read(self.config)
+            if row.get("apiProvider"):
+                state = _Changes().load(self.activation)
+                if not state or not state.get("api") or state.get("id") != row["id"]:
+                    return False
+                if _digest(raw) == state["applied"] and _tomllib is None:
+                    return True
+                # Verify the managed API table, allowing unrelated Codex edits.
+                _restore(state, raw)
+            elif not self._same_owner(_read(self.auth), self._owner(row)):
+                return False
+            return _matches_route(_parse((raw or b"").decode("utf-8")), row)
+        except (AccountError, OSError, AttributeError, KeyError, TypeError, ValueError):
+            return False
+
     def _snapshot(self, reg):
         # A quota update while switch confirmation is open must not change the
         # reviewed registry. Keep volatile readings in the existing usage cache.
@@ -412,6 +527,14 @@ class DesktopAccounts:
             entries = {entry["profileID"]: entry for entry in cache["entries"]}
         except (AccountError, OSError, TypeError, KeyError, ValueError):
             entries = {}
+        try:
+            # Older usage caches may have a quota but no plan. The subscription
+            # cache uses the same local profile ID, never the workspace ID.
+            saved = _Changes().load(self.plans, [])
+            plans = {p["profileID"]: plan_type(p["value"].get("planType")) for p in saved
+                     if isinstance(p, dict) and isinstance(p.get("value"), dict)}
+        except (AccountError, OSError, TypeError, KeyError, ValueError):
+            plans = {}
         counts = Counter(codex_account_id(row.get("accountID")) for row in reg["accounts"]
                          if not row.get("apiProvider"))
         accounts = []
@@ -420,10 +543,9 @@ class DesktopAccounts:
             pid = row["id"]
             is_api = bool(row.get("apiProvider"))
             selected = reg.get("activeAccountID") == pid
-            signed_out = selected and not is_api and _signed_out(_read(self.auth))
-            item = dict(id=pid, label=self._label(row), active=selected and not signed_out,
+            item = dict(id=pid, label=self._label(row), active=selected and self._current(row),
                         kind="api" if is_api else "account")
-            if signed_out:
+            if selected and not item["active"]:
                 # The activation record still needs this profile for switch/restore.
                 item["canRemove"] = False
             if item["kind"] == "account":
@@ -446,9 +568,9 @@ class DesktopAccounts:
                             continue
                     if type(left) in (int, float) and 0 <= left <= 100:
                         item[key] = left
-                plan = entry.get("planType") or row.get("plan")
-                if plan in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
-                    item["plan"] = plan.title()
+                plan = plan_type(entry.get("planType")) or plans.get(pid) or plan_type(row.get("plan"))
+                if plan:
+                    item["plan"] = _PLAN_LABELS[plan]
             accounts.append(item)
         return dict(accounts=accounts, busy=False, canRestore=_regular(self.activation))
 
@@ -553,10 +675,12 @@ class DesktopAccounts:
 
     def _cache(self, tx, pid, quota=None, plan=None):
         usage = tx.load(self.usage, {"entries": []})
-        usage["entries"] = [x for x in usage["entries"] if x.get("profileID") != pid]
         saved_plans = tx.load(self.plans, [])
         if quota and not plan:
-            plan = next((x.get("value", {}).get("planType") for x in saved_plans if x.get("profileID") == pid), None)
+            plan = next((plan_type(x.get("planType")) for x in usage["entries"] if x.get("profileID") == pid), None)
+            plan = plan or next((plan_type(x.get("value", {}).get("planType")) for x in saved_plans
+                                 if x.get("profileID") == pid), None)
+        usage["entries"] = [x for x in usage["entries"] if x.get("profileID") != pid]
         plans = [x for x in saved_plans if x.get("profileID") != pid]
         if quota:
             usage["entries"].append(dict(profileID=pid, usage=quota, fetchedAt=_date(), planType=plan))
@@ -610,9 +734,7 @@ class DesktopAccounts:
         _check(not row.get("apiProvider") and isinstance(limits, dict), "quota_unavailable")
         usage = self.quota_windows(limits)
         _check(usage, "quota_unavailable")
-        if limits.get("planType") in ("free", "plus", "pro", "team", "business", "enterprise", "edu", "go"):
-            row["plan"] = limits["planType"]
-        self._cache(tx, id, usage, row.get("plan"))
+        self._cache(tx, id, usage, plan_type(limits.get("planType")))
         tx.commit()
 
     def _switch(self, tx, reg, pid):
@@ -625,7 +747,9 @@ class DesktopAccounts:
             original = _restore(state, config)
             initial_auth = _decode(state["auth"])
         else:
-            _check(not (config or b"").startswith(b"# Aster: "))
+            # A Codex edit may have inserted lines ahead of a now-orphaned
+            # overlay. Do not stack a second provider on top of it.
+            _check(not re.search(rb"(?m)^# Aster: ", config or b""))
             original = config
             initial_auth = auth
 
@@ -654,7 +778,11 @@ class DesktopAccounts:
             return dict(id=pid, label="Codex", kind="restore")
 
         target = self._find(reg, pid)
-        _check(pid != reg.get("activeAccountID") or (not target.get("apiProvider") and signed_out), "active")
+        # A subscription may need to be reselected after sign-out or after
+        # restoring a non-OpenAI provider while retaining the same auth.json.
+        if pid == reg.get("activeAccountID"):
+            _check(not target.get("apiProvider") and
+                   (signed_out or not _matches_route(_parse((config or b"").decode("utf-8")), target)), "active")
         review = dict(id=pid, label=self._label(target), kind="account")
         key = None
         if target.get("apiProvider"):
@@ -733,6 +861,8 @@ class DesktopAccounts:
             allow_sign_out = bool(pid != "restore" and source and not source.get("apiProvider")
                                   and self._same_owner(tx.read(self.auth), self._owner(source)))
             review = self._switch(tx, reg, pid)
+            if self.apply_with_restart:
+                review["restartDesktop"] = True
             token = secrets.token_urlsafe(32)
             self.approval = pid, token, time.monotonic() + 120, tx.fingerprint(), allow_sign_out
             return dict(snapshot, review=dict(review, confirmation=token))
@@ -750,4 +880,8 @@ class DesktopAccounts:
                     tx.read(path)
                 expected[self.auth] = _digest(tx.read(self.auth))
             _check(expected == tx.fingerprint())
+            # Verify the approval before asking the desktop to quit. The
+            # transaction checks all files again after it exits.
+            if self.apply_with_restart:
+                return self.apply_with_restart(lambda: self._finish(tx, reg, restoring=pid == "restore"))
         return self._finish(tx, reg, restoring=pid == "restore")
