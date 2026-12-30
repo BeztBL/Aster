@@ -7,13 +7,104 @@ from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple, Optional
 
-from desktop_accounts import AccountError, DesktopAccounts, plan_type
+from desktop_accounts import AccountError, DesktopAccounts, login_stamp, plan_type
+
+
+_READ_ERRORS = (AccountError, OSError, ValueError, TypeError, AttributeError, KeyError,
+                RecursionError, subprocess.SubprocessError)
+
+
+class _QuotaError(AccountError):
+    """Carry an isolated CLI rotation to the store, never to the dashboard."""
+
+    def __init__(self, code, updated=None):
+        super().__init__(code)
+        self.updated = updated
+
+
+class _Failure(NamedTuple):
+    code: str
+    stamp: Optional[str]
+    count: int
+
+
+_HTTP_STATUS = r"(?:http(?:/\d(?:\.\d)?)?|(?:status|error)(?: code)?)\s*[:=]?\s*"
+_PROXY_ERROR = re.compile(
+    rf"\b(?:{_HTTP_STATUS}407|proxy(?: error)?[: ]+(?:unauthorized|authentication required))\b"
+)
+_AUTH_ERROR = re.compile(
+    rf"\b(?:unauthorized|{_HTTP_STATUS}401"
+    r"|invalid grant|invalid refresh token|token (?:has been |was |is )?(?:invalidated|revoked)"
+    r"|refresh token (?:has |was |is )?"
+    r"(?:already )?(?:been )?(?:expired|reused|revoked|invalid|used)"
+    r"|not (?:logged|signed) in|(?:login|sign in|authentication) required"
+    r"|(?:log|sign) in again)\b"
+)
+
+
+def _error_fields(error, depth=0):
+    # CLI versions report HTTP status in different places. Only inspect error
+    # fields and never echo a response body, request URL or bearer token.
+    if isinstance(error, dict) and depth < 4:
+        for key in ("code", "status", "statusCode", "status_code", "httpStatus", "http_status",
+                    "httpStatusCode", "http_status_code", "error", "message", "error_description",
+                    "data", "codexErrorInfo", "httpConnectionFailed"):
+            if key in error:
+                yield from _error_fields(error[key], depth + 1)
+    elif isinstance(error, (str, int)):
+        yield str(error).lower().strip().replace("_", " ").replace("-", " ")
+
+
+def _login_required(error):
+    fields = tuple(_error_fields(error))
+    # A proxy challenge can have a generic "Unauthorized" message alongside
+    # HTTP 407. Retrying the network must remain possible with the same login.
+    if any(text == "407" or _PROXY_ERROR.search(text) for text in fields):
+        return False
+    return any(text in ("401", "revoked", "invalidated") or _AUTH_ERROR.search(text) for text in fields)
+
+
+def _linux_npm_binary(candidate):
+    # A desktop session may find a symlink to the npm launcher but lack Node
+    # on PATH. Only unwrap that specific launcher, never a custom command.
+    try:
+        shim = candidate.resolve(strict=True)
+        if shim.parts[-4:] != ("@openai", "codex", "bin", "codex.js") or shutil.which("node"):
+            return candidate
+        with shim.open("rb") as stream:
+            if stream.readline(128).strip() != b"#!/usr/bin/env node":
+                return candidate
+        machine = os.uname().machine
+        cpu = {"x86_64": "x64", "aarch64": "arm64"}.get(machine)
+        if not cpu:
+            return candidate
+        root = shim.parents[1]
+        manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        if (not isinstance(manifest, dict) or manifest.get("name") != "@openai/codex"
+                or not isinstance(manifest.get("bin"), dict)
+                or manifest["bin"].get("codex") not in ("bin/codex.js", "./bin/codex.js")):
+            return candidate
+        package = "codex-linux-" + cpu
+        for base in (root / "node_modules/@openai" / package, root.parent / package, root):
+            for folder in ("bin", "codex"):
+                native = base / "vendor" / (machine + "-unknown-linux-musl") / folder / "codex"
+                if os.path.isfile(native) and os.access(native, os.X_OK):
+                    with native.open("rb") as stream:
+                        if stream.read(4) == b"\x7fELF":
+                            return native
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return candidate
 
 
 def codex_executable():
@@ -53,7 +144,7 @@ def codex_executable():
     for candidate in candidates:
         if (candidate.is_absolute() and os.path.isfile(candidate) and os.access(candidate, os.X_OK)
                 and (not windows or candidate.suffix.lower() == ".exe")):
-            return str(candidate)
+            return str(_linux_npm_binary(candidate) if sys.platform.startswith("linux") else candidate)
     raise AccountError("cli_missing")
 
 
@@ -98,7 +189,11 @@ def _result(process, ident):
         if not line or not line.endswith(b"\n"):
             break
         message = json.loads(line)
-        if message.get("id") == ident:
+        if isinstance(message, dict) and message.get("id") == ident:
+            if message.get("error") is not None:
+                if _login_required(message["error"]):
+                    raise AccountError("login_required")
+                break
             if isinstance(message.get("result"), dict):
                 return message["result"]
             break
@@ -154,23 +249,34 @@ def _quota(executable, auth, system_proxy=None):
     with tempfile.TemporaryDirectory(prefix="aster-quota-") as folder:
         home = Path(folder)
         (home / "auth.json").write_bytes(auth)
-        with _start(executable, home, system_proxy=system_proxy) as process:
-            timeout = threading.Timer(18, _stop, args=(process,))
-            timeout.daemon = True
-            timeout.start()
+        try:
+            with _start(executable, home, system_proxy=system_proxy) as process:
+                timeout = threading.Timer(18, _stop, args=(process,))
+                timeout.daemon = True
+                timeout.start()
+                try:
+                    _write(process, {"id": 1, "method": "initialize", "params": {
+                        "clientInfo": {"name": "aster", "title": "Aster", "version": "2.0.1"}}})
+                    _result(process, 1)
+                    _write(process, {"method": "initialized"})
+                    _write(process, {"id": 2, "method": "account/rateLimits/read"})
+                    limits = _codex_limits(_result(process, 2))
+                    if not plan_type(limits.get("planType")):
+                        limits = dict(limits, planType=_account_plan(process))
+                finally:
+                    timeout.cancel()
+                    _stop(process)
+        except _READ_ERRORS as error:
+            # A quota timeout can follow a successful token rotation. Losing
+            # that rotation would reuse a spent refresh token on the next poll.
             try:
-                _write(process, {"id": 1, "method": "initialize", "params": {
-                    "clientInfo": {"name": "aster", "title": "Aster", "version": "2.0.0"}}})
-                _result(process, 1)
-                _write(process, {"method": "initialized"})
-                _write(process, {"id": 2, "method": "account/rateLimits/read"})
-                limits = _codex_limits(_result(process, 2))
-                if not plan_type(limits.get("planType")):
-                    limits = dict(limits, planType=_account_plan(process))
-                return limits, _read_auth(home)
-            finally:
-                timeout.cancel()
-                _stop(process)
+                updated = _read_auth(home)
+            except (AccountError, OSError):
+                updated = None
+            denied = isinstance(error, AccountError) and str(error) == "login_required"
+            raise _QuotaError("login_required" if denied else "quota_unavailable",
+                              updated if updated != auth else None) from None
+        return limits, _read_auth(home)
 
 
 class AccountService:
@@ -184,6 +290,7 @@ class AccountService:
         self.store = DesktopAccounts(data_dir, codex_home)
         self.lock = threading.RLock()
         self.login = None
+        self.login_target = None
         self.closed = False
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="aster-quota")
         self.pending = {}
@@ -203,17 +310,24 @@ class AccountService:
                 return
             process, folder, timer = self.login
             self.login = None
+            self.login_target = None
             timer.cancel()
             try:
                 _stop(process)
             finally:
                 folder.cleanup()
 
-    def _login(self, action):
+    def _login(self, action, target=None):
         if action == "cancelLogin":
             self._cancel()
             return self.store.handle({"action": "list"})
+        if action == "login" and self.login and self.login_target != target:
+            raise AccountError("busy")
         if action == "login" and not self.login:
+            if target is not None and not any(
+                    a["id"] == target and a["kind"] == "account"
+                    for a in self.store.handle({"action": "list"})["accounts"]):
+                raise AccountError("missing")
             binary = codex_executable()
             folder = tempfile.TemporaryDirectory(prefix="aster-login-")
             try:
@@ -224,6 +338,7 @@ class AccountService:
             timer = threading.Timer(300, self._cancel, args=(process,))
             timer.daemon = True
             self.login = process, folder, timer
+            self.login_target = target
             timer.start()
         if not self.login:
             return dict(self.store.handle({"action": "list"}), login="failed")
@@ -233,7 +348,7 @@ class AccountService:
         try:
             if process.returncode != 0:
                 raise AccountError("login_failed")
-            snapshot = self.store.import_login(_read_auth(Path(folder.name)))
+            snapshot = self.store.import_login(_read_auth(Path(folder.name)), target=self.login_target)
             return dict(self._new_login(snapshot), login="complete")
         except (AccountError, OSError):
             return dict(self.store.handle({"action": "list"}), login="failed")
@@ -242,40 +357,83 @@ class AccountService:
 
     def _new_login(self, snapshot):
         ident = snapshot.pop("importedID")
-        # A corrected login shouldn't inherit the old credential's retry delay.
+        # Re-saving an identical rejected login cannot repair a spent token.
+        if self._failure(ident) != "login_required":
+            self._forget(ident)
+            if ident in self.pending:
+                # An identical capture can race a real token rotation. The
+                # worker still validates the exact credential before writing.
+                self.next_read[ident] = 0
+        return snapshot
+
+    def _forget(self, ident):
         self.next_read.pop(ident, None)
         self.failures.pop(ident, None)
-        return snapshot
+
+    def _failure(self, ident):
+        failure = self.failures.get(ident)
+        if not failure:
+            return None
+        try:
+            stamp = login_stamp(self.store.profile_auth(ident))
+        except _READ_ERRORS:
+            return failure.code
+        if stamp == failure.stamp:
+            return failure.code
+        # A saved login was replaced or Codex rotated the live credentials.
+        self._forget(ident)
+        return None
+
+    def _failed(self, ident, code, auth):
+        failure = self.failures.get(ident)
+        count = min(failure.count + 1, 3) if failure else 1
+        self.failures[ident] = _Failure(code, login_stamp(auth) if auth else None, count)
+        self.next_read[ident] = time.monotonic() + 25 * 2 ** (count - 1)
 
     def _read_quota(self, ident):
         # Only the short reads and writes need the profile lock. A slow or
         # unreachable account must not hold up another account or a switch.
-        success = False
+        previous = saved = auth = code = None
         try:
+            try:
+                with self.lock:
+                    if self.closed or ident not in self.next_read:
+                        return False
+                    previous, saved = self.store.profile_state(ident)
+                limits, auth = _quota(codex_executable(), previous, self.store.system_proxy())
+            except _READ_ERRORS as error:
+                code = "quota_unavailable"
+                if isinstance(error, AccountError):
+                    if str(error) in ("login_required", "no_login"):
+                        code = "login_required"
+                    elif str(error) == "cli_missing":
+                        code = "cli_missing"
+                if isinstance(error, _QuotaError):
+                    auth = error.updated
             with self.lock:
-                if self.closed:
+                if self.closed or ident not in self.next_read:
                     return False
-                previous = self.store.profile_auth(ident)
-            limits, auth = _quota(codex_executable(), previous, self.store.system_proxy())
-            with self.lock:
-                if self.closed or ident not in self.next_read or self.store.profile_auth(ident) != previous:
-                    return False
-                if previous != auth:
-                    self.store.refresh_auth(ident, previous, auth)
-                self.store.update_quota(ident, limits)
-                success = True
-        except (AccountError, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
-            pass
+                try:
+                    if previous is not None:
+                        current, current_saved = self.store.profile_state(ident)
+                        if current != previous or current_saved not in (saved, previous):
+                            # Neither the result nor its error belongs to the new login.
+                            self._forget(ident)
+                            return False
+                        if auth is not None and (auth != previous or (not code and saved != previous)):
+                            self.store.refresh_auth(ident, previous, auth, saved)
+                            previous = auth
+                    if not code:
+                        self.store.update_quota(ident, limits)
+                        self.failures.pop(ident, None)
+                        return True
+                except _READ_ERRORS:
+                    code = code or "quota_unavailable"
+                self._failed(ident, code, previous)
+                return False
         finally:
             with self.lock:
                 self.pending.pop(ident, None)
-                if success:
-                    self.failures.pop(ident, None)
-                elif ident in self.next_read and not self.closed:
-                    count = min(self.failures.get(ident, 0) + 1, 3)
-                    self.failures[ident] = count
-                    self.next_read[ident] = time.monotonic() + 25 * 2 ** (count - 1)
-        return success
 
     def _schedule(self, snapshot, scope, manual=False, opened=False):
         now = time.monotonic()
@@ -285,6 +443,8 @@ class AccountService:
                 continue
             ident = row["id"]
             if ident not in self.pending:
+                if self._failure(ident) == "login_required":
+                    continue
                 deadline = self.next_read.get(ident, 0)
                 if not manual and now < deadline:
                     # Failed reads keep their backoff. Successful reads can be
@@ -307,7 +467,9 @@ class AccountService:
                 continue
             ident = row["id"]
             row["refreshing"] = ident in self.pending
-            row["failed"] = ident in self.failures
+            row["quotaError"] = self._failure(ident)
+            row["needsLogin"] = row["quotaError"] == "login_required"
+            row["failed"] = row["quotaError"] is not None
             row["stale"] = row["stale"] or row["failed"]
         return snapshot
 
@@ -327,31 +489,35 @@ class AccountService:
                 self._schedule(snapshot, request["scope"], opened=opened)
                 return self._status(snapshot)
             if action in ("login", "loginStatus", "cancelLogin", "refresh"):
-                if set(request) != {"action"}:
+                if set(request) != {"action"} and not (
+                        action == "login" and set(request) == {"action", "id"} and isinstance(request["id"], str)):
                     raise AccountError("invalid_request")
                 if action != "refresh":
-                    return self._status(self._login(action))
+                    return self._status(self._login(action, request.get("id")))
                 snapshot = self.store.handle({"action": "list"})
-                if any(a["kind"] == "account" and a["id"] not in self.pending for a in snapshot["accounts"]):
-                    codex_executable()  # Preserve the helpful CLI installation error for manual refreshes.
+                subscriptions = [a["id"] for a in snapshot["accounts"] if a["kind"] == "account"]
                 jobs = self._schedule(snapshot, "all", manual=True)
                 if not jobs:
-                    return snapshot
+                    return dict(self._status(snapshot), refreshFailed=len(subscriptions))
             else:
+                if (action in ("review", "switch") and isinstance(request.get("id"), str)
+                        and self._failure(request["id"]) == "login_required"):
+                    self.store.approval = None
+                    raise AccountError("login_required")
                 snapshot = self.store.handle(request)
                 if action == "capture":
                     self._new_login(snapshot)
                 if action == "remove":
-                    ident = request["id"]
-                    self.next_read.pop(ident, None)
-                    self.failures.pop(ident, None)
+                    self._forget(request["id"])
                 return self._status(snapshot)
         # Manual refresh keeps its synchronous result for existing callers.
         # Concurrent list reads can still observe each profile as it finishes.
         done, _ = wait(jobs, timeout=24)
         updated = sum(job.result() for job in done if not job.cancelled())
-        if not updated:
-            raise AccountError("quota_unavailable")
         with self.lock:
             snapshot = self._status(self.store.handle({"action": "list"}))
-            return dict(snapshot, refreshFailed=len(jobs) - updated)
+            # Keep the actionable install error while preserving per-profile
+            # failures for list requests and other windows.
+            if not updated and any(a.get("quotaError") == "cli_missing" for a in snapshot["accounts"]):
+                raise AccountError("cli_missing")
+            return dict(snapshot, refreshFailed=len(subscriptions) - updated)

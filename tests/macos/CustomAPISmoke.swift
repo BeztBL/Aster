@@ -198,6 +198,7 @@ private enum CustomAPISmoke {
 
         // Simulate an incomplete edit that left the previous address in the
         // key file. Never install this key under the new destination.
+        let validKey = try Data(contentsOf: firstKeyURL)
         let stale = try JSONSerialization.data(withJSONObject: ["baseURL": endpoint, "token": firstKey])
         try stale.write(to: firstKeyURL)
         do {
@@ -208,6 +209,110 @@ private enum CustomAPISmoke {
         }
         try check(try String(contentsOf: config, encoding: .utf8) == restored, "Rejected key changed the configuration")
         try check(try await store.syncActiveCredential().activeAccountID == owner, "Rejected key changed login")
+        try validKey.write(to: firstKeyURL)
         print("PASS  Rejected mismatched key without changing the active profile")
+
+        let alternate = AccountProfile(id: UUID(), displayName: "Alternate", email: nil,
+                                       accountID: "fixture-alternate", createdAt: Date())
+        let alternateHome = try await store.createProfileDirectory(id: alternate.id)
+        let alternateLogin = Data(#"{"tokens":{"account_id":"fixture-alternate"}}"#.utf8)
+        try alternateLogin.write(to: alternateHome.appending(path: "auth.json"))
+        try await store.addProfile(alternate)
+        let ownerFile = await store.profileHome(id: owner).appending(path: "auth.json")
+
+        func expectBlocked(_ id: UUID, _ reason: String) async throws {
+            let before = try [auth, config, registry, ownerFile].map { try Data(contentsOf: $0) }
+            do {
+                try await service.switchAccount(to: id)
+                throw TestFailure(reason: reason)
+            } catch is OperationError {}
+            let after = try [auth, config, registry, ownerFile].map { try Data(contentsOf: $0) }
+            try check(before == after, "A rejected switch changed credentials, configuration or registration")
+        }
+        func expectUnconfirmed() async throws {
+            let disk = AccountStore(baseURL: base, activeHomeURL: home)
+            do { _ = try await disk.syncActiveCredential() }
+            catch { return }
+            throw TestFailure(reason: "Claimed an active account from a mismatched route")
+        }
+        for unsafe in [
+            #"openai_base_url = "http://127.0.0.1:18999/v1""#,
+            #"chatgpt_base_url = "http://127.0.0.1:18999/backend-api/""#,
+            #"cli_auth_credentials_store = "keyring""#,
+            #"forced_login_method = "api""#,
+            "profile = \"work\"\n[profiles.work]\nmodel_provider = \"other\"",
+            "[model_providers.openai]\nname = \"Override\"\nbase_url = \"\(endpoint)\"",
+            "model_provider = \"other\"\n[model_providers.other]\nname = \"Other\"\nbase_url = \"\(endpoint)\""
+        ] {
+            try (unsafe + "\n").write(to: config, atomically: true, encoding: .utf8)
+            try await expectUnconfirmed()
+            let events = await desktop.events
+            try await expectBlocked(alternate.id, "Installed a subscription through a conflicting provider")
+            try check(await desktop.events == events, "Closed the desktop despite a known route conflict")
+        }
+        try restored.write(to: config, atomically: true, encoding: .utf8)
+        print("PASS  Refused redirected subscriptions, credential-store overrides and conflicting CLI profiles before closing")
+
+        try await service.switchAccount(to: moved.id)
+        let applied = try String(contentsOf: config, encoding: .utf8)
+        do {
+            try await store.removeAccount(id: owner)
+            throw TestFailure(reason: "Removed a subscription still in use underneath the API")
+        } catch AccountStoreError.cannotRemoveActiveAccount {}
+        guard let providerID = moved.apiProvider else { throw TestFailure(reason: "Missing provider ID") }
+        for invalid in [
+            applied.replacingOccurrences(of: other, with: endpoint),
+            applied.replacingOccurrences(of: movedKey, with: "different-fixture"),
+            applied.replacingOccurrences(of: "requires_openai_auth = false", with: "requires_openai_auth = true"),
+            applied.replacingOccurrences(of: "model_provider = \"\(providerID)\"", with: "model_provider = \"openai\""),
+            applied + "\nhttp_headers = {Authorization = \"other-fixture\"}\n",
+            String(applied.drop(while: { !$0.isNewline }).dropFirst())
+        ] {
+            try check(invalid != applied, "Invalid provider drift fixture")
+            try invalid.write(to: config, atomically: true, encoding: .utf8)
+            try await expectUnconfirmed()
+            try await expectBlocked(owner, "Accepted provider drift on return to a subscription")
+        }
+        let redirect = "chatgpt_base_url = \"\(endpoint)\"\n" + applied
+        try redirect.write(to: config, atomically: true, encoding: .utf8)
+        try await expectBlocked(owner, "Restored a redirected subscription login")
+        try applied.write(to: config, atomically: true, encoding: .utf8)
+        for invalid in [alternateLogin, Data(#"{"OPENAI_API_KEY":"fixture-manual"}"#.utf8),
+                        Data(#"{"OPENAI_API_KEY":"manual","tokens":{"account_id":"fixture-original"}}"#.utf8)] {
+            try invalid.write(to: auth)
+            try await expectBlocked(owner, "Overwrote an unexpected login while an API was active")
+        }
+        print("PASS  Verified active API provider, endpoint, login binding, key and subscription restoration route")
+
+        let rotated = Data(#"{"last_refresh":"2025-01-01T00:00:00Z","tokens":{"account_id":"fixture-original","access_token":"fresh-login","refresh_token":"refresh-1"}}"#.utf8)
+        try rotated.write(to: auth)
+        let inserted = "model_verbosity = \"low\"\n"
+        try (inserted + applied).write(to: config, atomically: true, encoding: .utf8)
+        try check(try await store.syncActiveCredential().activeAccountID == moved.id, "Root edit hid the API marker")
+        try await service.switchAccount(to: second.id)
+        try check(try Data(contentsOf: ownerFile) == rotated, "Lost a token rotation on API-to-API switch")
+        // A pre-upgrade activation has no recorded login owner. Verify its
+        // actual login against the existing registry when restoring it.
+        let activation = base.appending(path: "miaoapi-activation.json")
+        guard var legacy = try JSONSerialization.jsonObject(with: Data(contentsOf: activation)) as? [String: Any],
+              legacy.removeValue(forKey: "loginBinding") != nil else {
+            throw TestFailure(reason: "No login binding to migrate")
+        }
+        try JSONSerialization.data(withJSONObject: legacy).write(to: activation)
+        try await service.switchAccount(to: owner)
+        try check(try Data(contentsOf: auth) == rotated, "Reinstalled a stale subscription login")
+        try check(try String(contentsOf: config, encoding: .utf8).contains(inserted), "Lost a new root setting")
+        try await service.switchAccount(to: second.id)
+        let newer = Data(#"{"last_refresh":"2025-02-01T00:00:00Z","tokens":{"account_id":"fixture-original","access_token":"newer-login","refresh_token":"refresh-2"}}"#.utf8)
+        try newer.write(to: ownerFile)
+        try await service.switchAccount(to: owner)
+        try check(try Data(contentsOf: auth) == newer, "Older live login replaced a newer saved login")
+        try await service.switchAccount(to: alternate.id)
+        try check(try Data(contentsOf: auth) == alternateLogin, "Wrong second subscription")
+        try await service.switchAccount(to: owner)
+        let disk = AccountStore(baseURL: base, activeHomeURL: home)
+        try check(try await disk.syncActiveCredential().activeAccountID == owner, "Restarted Codex read the wrong subscription")
+        try check(try Data(contentsOf: auth) == newer, "Subscription round trip lost the newer login")
+        print("PASS  Preserved independent root edits and token rotations across API and subscription round trips")
     }
 }

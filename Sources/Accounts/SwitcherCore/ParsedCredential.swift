@@ -1,5 +1,25 @@
 import Foundation
 
+/// Process-local comparison only. Never persist credentials or their fingerprints in retry state.
+struct LoginVersion: Equatable, Sendable {
+    private let accessFingerprint: Int?
+    private let refreshFingerprint: Int?
+    var canRenew: Bool { refreshFingerprint != nil }
+
+    init(access: String?, refresh: String?) {
+        accessFingerprint = access?.hashValue
+        refreshFingerprint = refresh?.hashValue
+    }
+
+    func sharesRefreshToken(with other: Self) -> Bool {
+        canRenew && refreshFingerprint == other.refreshFingerprint
+    }
+
+    func hasNewAccessToken(comparedTo other: Self) -> Bool {
+        accessFingerprint != nil && accessFingerprint != other.accessFingerprint
+    }
+}
+
 enum ISO8601Timestamp {
     static func parse(_ text: String) -> Date? {
         let formatter = ISO8601DateFormatter()
@@ -23,6 +43,9 @@ struct ParsedCredential: Sendable {
     let email: String?
     let rawEmail: String?
     let rawAccessToken: String?
+    let loginVersion: LoginVersion
+    private let lastRefreshText: String?
+    var lastRefresh: Date? { lastRefreshText.flatMap(ISO8601Timestamp.parse) }
     let planType: String?
     let subscriptionActiveUntilText: String?
     let subscriptionLastCheckedText: String?
@@ -67,6 +90,8 @@ struct ParsedCredential: Sendable {
                 email: nil,
                 rawEmail: nil,
                 rawAccessToken: nil,
+                loginVersion: LoginVersion(access: nil, refresh: nil),
+                lastRefreshText: nil,
                 planType: nil,
                 subscriptionActiveUntilText: nil,
                 subscriptionLastCheckedText: nil
@@ -82,6 +107,8 @@ struct ParsedCredential: Sendable {
             email: nonempty(claims?.email),
             rawEmail: claims?.email,
             rawAccessToken: tokens.access_token,
+            loginVersion: LoginVersion(access: nonempty(tokens.access_token), refresh: nonempty(tokens.refresh_token)),
+            lastRefreshText: credential.lastRefresh,
             planType: auth?.chatgpt_plan_type,
             subscriptionActiveUntilText: auth?.chatgpt_subscription_active_until,
             subscriptionLastCheckedText: auth?.chatgpt_subscription_last_checked
@@ -148,9 +175,11 @@ struct ParsedCredential: Sendable {
     private struct CredentialPayload: Decodable {
         let apiKey: String?
         let tokens: TokensPayload?
+        let lastRefresh: String?
 
         enum CodingKeys: String, CodingKey {
             case apiKey = "OPENAI_API_KEY"
+            case lastRefresh = "last_refresh"
             case tokens
         }
     }

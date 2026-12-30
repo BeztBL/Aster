@@ -3,6 +3,8 @@
 (() => {
   'use strict';
   const fragment = new URLSearchParams(location.hash.slice(1));
+  const launchId = fragment.get('key') && fragment.get('asterWindow');
+  fragment.delete('asterWindow');
   if (fragment.has('key')) {
     sessionStorage.setItem('usageHubKey', fragment.get('key'));
     fragment.delete('key');
@@ -12,6 +14,24 @@
   window.ASTER_ACCOUNTS = !!token && window.parent === window;
   const selection = Object.fromEntries(fragment);
   const explorer = location.pathname === '/explorer.html';
+  // Only a newly launched app window has this one-use, non-secret marker.
+  // Edge can reuse an existing process and ignore its --window-size hint.
+  if (window.ASTER_ACCOUNTS && !explorer && /^[0-9a-f]{16}$/.test(launchId)) {
+    document.addEventListener('DOMContentLoaded', () => {
+      const title = document.title;
+      const marker = 'Aster [' + launchId + ']';
+      document.title = marker;
+      setTimeout(() => { if (document.title === marker) document.title = title; }, 2000);
+      // Window managers may decline resizing. Do not resize regular tabs,
+      // the full dashboard, or a window the user subsequently resizes.
+      if (matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches) {
+        const {availWidth, availHeight} = screen;
+        if (availWidth > 24 && availHeight > 24) {
+          window.resizeTo(Math.min(512, availWidth - 24), Math.min(820, availHeight - 24));
+        }
+      }
+    }, {once:true});
+  }
   const locale = () => navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
   const t = (zh, en) => document.documentElement.lang === 'en' ? en : zh;
   document.documentElement.classList.add('desktop');

@@ -9,20 +9,23 @@ struct AccountQuotas: View {
 
     var body: some View {
         let state = model.usageStates[profile.id] ?? .idle
-        let usage = state.displayedUsage
+        let needsLogin = model.reauthenticationRequiredIDs.contains(profile.id)
+        let usage = needsLogin ? nil : state.displayedUsage
         HStack(spacing: 14) {
             if showBoth || model.settings.showsFiveHourUsage {
                 meter("5h", usage?.fiveHourRemainingPercent, usage?.fiveHourResetsAt, AsterStyle.mint)
             }
             meter("7d", usage?.remainingPercent, usage?.resetsAt, AsterStyle.blue)
             let fetched = model.usageFetchedAt[profile.id]
-            let stale = model.quotaIsStale(profile.id, at: now)
+            let stale = needsLogin || model.quotaIsStale(profile.id, at: now)
             let updating = model.refreshingQuotaIDs.contains(profile.id)
             VStack(alignment: .trailing, spacing: 2) {
-                if updating {
+                if needsLogin {
+                    Text(model.copy("需重新登录", "Sign in again", "Accedi di nuovo"))
+                } else if updating {
                     Text(model.copy("刷新中", "Updating", "Aggiorno"))
                 } else if state.refreshError != nil {
-                    Text(model.copy("刷新失败", "Failed", "Errore"))
+                    Text(fetched == nil ? model.copy("刷新失败", "Failed", "Errore") : model.copy("缓存 · 刷新失败", "Cached · Failed", "Cache · Errore"))
                 } else if stale {
                     Text(model.copy("缓存", "Cached", "Cache"))
                 } else {
@@ -87,6 +90,7 @@ struct AccountRow: View {
     @ViewState private var targeted = false
 
     private var active: Bool { model.activeIdentityConfirmed && account.id == model.activeAccountID }
+    private var needsLogin: Bool { model.reauthenticationRequiredIDs.contains(account.id) }
     private var index: Int { model.accounts.firstIndex(where: { $0.id == account.id }) ?? 0 }
     private var name: String { model.profileLabel(account) }
 
@@ -105,7 +109,12 @@ struct AccountRow: View {
                     detail
                 }
                 Spacer(minLength: 3)
-                if active {
+                if needsLogin && !active {
+                    Button(model.copy("重新登录", "Sign in again", "Accedi di nuovo")) {
+                        openForm(.renew(account.id))
+                    }
+                    .buttonStyle(AsterButton(.secondary))
+                } else if active {
                     Label(model.text("active"), systemImage: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(AsterStyle.mint).padding(.horizontal, 8)
@@ -138,7 +147,11 @@ struct AccountRow: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if account.isAPIProfile {
+        if needsLogin {
+            Text(active ? model.copy("请在 Codex 重新登录，再登记当前账号", "Sign in to Codex and register your login again", "Accedi a Codex e registra di nuovo l’account")
+                 : model.copy("登录已失效，自动刷新已暂停", "Sign-in expired. Automatic refresh paused.", "Accesso scaduto. Aggiornamento sospeso."))
+                .font(.system(size: 11.5)).foregroundStyle(AsterStyle.warm).lineLimit(1)
+        } else if account.isAPIProfile {
             let service = account.isCustomAPI ? model.copy("自定义 API", "Custom API", "API personalizzata") : "MiaoAPI"
             let endpoint = account.apiEndpoint ?? service
             let detail = model.privateLabels ? service : endpoint + (account.apiModel.map { "  ·  " + $0 } ?? "")

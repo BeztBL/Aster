@@ -6,6 +6,48 @@ private struct QuotaObservation: Sendable {
     let error: String?
 }
 
+/// A revoked session must not be fed back to the CLI. A bare HTTP 401 can
+/// instead be an expired access token, so allow a bounded recovery attempt.
+private enum LoginRejection {
+    case revoked, unauthorized
+
+    init?(_ error: Error) {
+        let detail: String
+        let status: Int?
+        switch error {
+        case let CodexClientError.remoteError(code, message):
+            (status, detail) = (code, message)
+        case let CodexClientError.connectionClosedWithDetails(message), let CodexClientError.loginFailed(message):
+            (status, detail) = (nil, message)
+        case LiveSubscriptionError.unauthenticated:
+            self = .unauthorized
+            return
+        default:
+            return nil
+        }
+        // Use the text only for classification. It can contain URLs or tokens.
+        let reason = detail.lowercased().replacingOccurrences(of: "_", with: " ")
+        let unauthorized = status == 401 || reason.contains("unauthorized") || reason.contains("invalid token")
+            || reason.range(of: #"\b401\b"#, options: .regularExpression) != nil
+        if ["revoked", "refresh token reused", "refresh token expired", "already been used",
+            "invalid grant", "invalid session", "session expired", "sign in again", "log in again"]
+            .contains(where: reason.contains)
+            || (reason.contains("invalidated") && (unauthorized || reason.contains("token") || reason.contains("session")))
+            || (unauthorized && reason.contains("refresh")) {
+            self = .revoked
+        } else if unauthorized {
+            self = .unauthorized
+        } else {
+            return nil
+        }
+    }
+}
+
+private struct RejectedLogin: Equatable {
+    let version: LoginVersion
+    let retryAt: Date
+}
+
 @MainActor
 open class AccountController {
     public var onWillChange: (@MainActor () -> Void)?
@@ -77,7 +119,13 @@ open class AccountController {
     private let codex: any AccountClient
     private let subscriptionClient: (any SubscriptionClient)?
     private let switchService: any SwitchServicing
-    private var subscriptionAuthAttempts: [UUID: Date] = [:]
+    private var rejectedLogins: [UUID: RejectedLogin] = [:] {
+        willSet { if newValue != rejectedLogins { prepareForMutation() } }
+        didSet { if rejectedLogins != oldValue { finishMutation() } }
+    }
+    public var reauthenticationRequiredIDs: Set<UUID> { Set(rejectedLogins.keys) }
+    private var subscriptionAuthAttempts: [UUID: RejectedLogin] = [:]
+    private var renewingLoginIDs: Set<UUID> = []
     private var hasStarted = false
     private var startTask: Task<Void, Never>?
     private var usageRefreshTask: Task<Void, Never>?
@@ -272,7 +320,7 @@ open class AccountController {
         let now = Date()
         for account in accounts where !account.isAPIProfile && (all || account.id == activeAccountID) {
             let id = account.id
-            guard quotaReads[id] == nil else { continue }
+            guard quotaReads[id] == nil, !renewingLoginIDs.contains(id) else { continue }
             if minimumAge > 0, let last = lastQuotaAttempt[id] ?? usageFetchedAt[id] {
                 let age = now.timeIntervalSince(last)
                 let usage = usageStates[id]?.displayedUsage
@@ -299,20 +347,40 @@ open class AccountController {
             }
             let home = await store.profileHome(id: id)
             let usage: WeeklyUsage
+            var version: LoginVersion?
             do {
                 try Task.checkCancellation()
+                let login = try await store.parsedSubscriptionCredential(profile: profile, isActive: false)
+                version = login.loginVersion
+                self.checkLoginVersion(id, login.loginVersion)
+                if let denied = self.rejectedLogins[id], denied.retryAt > Date() {
+                    return QuotaObservation(profile: profile, usage: nil, error: self.text("sign_in_again"))
+                }
+                try Task.checkCancellation()
                 usage = try await codex.readWeeklyUsage(profileHome: home)
+                // A rotation is fine, but a changed owner cannot receive this result.
+                _ = try await store.parsedSubscriptionCredential(profile: profile, isActive: false)
             } catch {
-                guard !Task.isCancelled, self.accounts.contains(where: { $0.id == id }) else { return nil }
-                let message = error.localizedDescription
-                self.usageStates[id] = self.usageStates[id]?.displayedUsage.map { .stale($0, message) }
-                    ?? .unavailable(message)
+                guard !Task.isCancelled, self.accounts.contains(where: { $0.id == id && $0.accountID == profile.accountID }) else { return nil }
+                let message: String
+                if let version, let rejection = LoginRejection(error),
+                   let current = try? await store.parsedSubscriptionCredential(profile: profile, isActive: false),
+                   current.loginVersion == version {
+                    guard !Task.isCancelled else { return nil }
+                    self.rejectLogin(id, version: version, rejection: rejection)
+                    message = self.text("sign_in_again")
+                } else {
+                    guard !Task.isCancelled else { return nil }
+                    message = self.text("usage_unavailable")
+                    self.recordQuotaError(id, message)
+                }
                 return QuotaObservation(profile: profile, usage: nil, error: message)
             }
             guard !Task.isCancelled, self.accounts.contains(where: { $0.id == id && $0.accountID == profile.accountID }) else { return nil }
             let previous = self.usageStates[id]?.displayedUsage
             let now = Date()
             self.withBatchedUpdates {
+                self.rejectedLogins[id] = nil
                 self.usageFetchedAt[id] = now
                 self.usageStates[id] = .loaded(usage)
             }
@@ -324,6 +392,32 @@ open class AccountController {
         quotaReads[id] = read
         refreshingQuotaIDs.insert(id)
         return read
+    }
+
+    private func checkLoginVersion(_ id: UUID, _ version: LoginVersion) {
+        if let rejected = rejectedLogins[id], rejected.version != version { rejectedLogins[id] = nil }
+        if let denied = subscriptionAuthAttempts[id], denied.version != version { subscriptionAuthAttempts[id] = nil }
+    }
+
+    private func recordQuotaError(_ id: UUID, _ message: String) {
+        usageStates[id] = usageStates[id]?.displayedUsage.map { .stale($0, message) } ?? .unavailable(message)
+    }
+
+    private func rejectLogin(_ id: UUID, version: LoginVersion, rejection: LoginRejection) {
+        withBatchedUpdates {
+            let retryAt: Date = rejection == .revoked ? .distantFuture : Date().addingTimeInterval(900)
+            rejectedLogins[id] = RejectedLogin(version: version, retryAt: retryAt)
+            recordQuotaError(id, text("sign_in_again"))
+            if rejection == .revoked {
+                subscriptionAuthAttempts[id] = rejectedLogins[id]
+                recordSubscriptionError(id, text("sign_in_again"))
+            }
+        }
+    }
+
+    private func recordSubscriptionError(_ id: UUID, _ message: String) {
+        subscriptionStates[id] = subscriptionStates[id]?.displayedSubscription.map { .stale($0, message) }
+            ?? .unavailable(message)
     }
 
     public func refreshWeeklyUsage() {
@@ -451,62 +545,82 @@ open class AccountController {
                 guard !Task.isCancelled else { return }
                 let message = error is LiveSubscriptionError
                     ? error.localizedDescription : text("subscription_refresh_failed")
-                if let value = subscriptionStates[account.id]?.displayedSubscription {
-                    subscriptionStates[account.id] = .stale(value, message)
-                } else {
-                    subscriptionStates[account.id] = .unavailable(message)
-                }
+                recordSubscriptionError(account.id, message)
             }
         }
     }
 
-    private func readLiveSubscription(_ account: AccountProfile, using client: any SubscriptionClient) async throws -> LiveSubscription {
-        func read() async throws -> LiveSubscription {
-            let isActive = account.id == activeAccountID
+    private func readLiveSubscription(_ account: AccountProfile, using client: any SubscriptionClient,
+                                      mayRenew: Bool = true) async throws -> LiveSubscription {
+        let id = account.id
+        let active = id == activeAccountID
+        let credential = try await store.readVerifiedSubscriptionCredential(profile: account, isActive: active)
+        let version = credential.parsed.loginVersion
+        try Task.checkCancellation()
+        checkLoginVersion(id, version)
+        if let denied = subscriptionAuthAttempts[id], denied.retryAt > Date() {
+            throw LiveSubscriptionError.unauthenticated
+        }
+        do {
             if let liveClient = client as? LiveSubscriptionClient {
-                let parsed = try await store.parsedSubscriptionCredential(profile: account, isActive: isActive)
                 return try await liveClient.readSubscription(
-                    parsed: parsed,
+                    parsed: credential.parsed,
                     expectedAccountID: account.accountID,
                     expectedEmail: account.email
                 )
             }
-            let credential = try await store.subscriptionCredential(profile: account, isActive: isActive)
             return try await client.readSubscription(
-                credential: credential, expectedAccountID: account.accountID,
+                credential: credential.bytes, expectedAccountID: account.accountID,
                 expectedEmail: account.email
             )
-        }
-        do { return try await read() }
-        catch LiveSubscriptionError.unauthenticated {
-            guard account.id != activeAccountID,
-                  subscriptionAuthAttempts[account.id].map({ Date().timeIntervalSince($0) >= 6 * 3_600 }) ?? true else {
+        } catch LiveSubscriptionError.unauthenticated {
+            try Task.checkCancellation()
+            // Throttle the rejected HTTP request itself, not just the renewal.
+            // A billing-only 401 must not disable an otherwise working quota.
+            subscriptionAuthAttempts[id] = RejectedLogin(version: version, retryAt: Date().addingTimeInterval(6 * 3600))
+            guard mayRenew, !active, activeIdentityConfirmed, id != activeAccountID,
+                  rejectedLogins[id]?.version == version, rejectedLogins[id]?.retryAt != .distantFuture,
+                  quotaReads[id] == nil, version.canRenew else {
+                throw LiveSubscriptionError.unauthenticated
+            }
+            renewingLoginIDs.insert(id)
+            defer { renewingLoginIDs.remove(id) }
+            let home = await store.profileHome(id: id)
+            guard try await store.permitsSubscriptionCredentialRenewal(profile: account),
+                  try await store.parsedSubscriptionCredential(profile: account, isActive: false).loginVersion == version,
+                  id != activeAccountID else { throw LiveSubscriptionError.unauthenticated }
+            try Task.checkCancellation()
+            let identity: AccountIdentity
+            do {
+                identity = try await codex.refreshIdentity(profileHome: home)
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                if let rejection = LoginRejection(error) {
+                    rejectLogin(id, version: version, rejection: rejection)
+                    throw LiveSubscriptionError.unauthenticated
+                }
+                throw LiveSubscriptionError.requestFailed
+            }
+            try Task.checkCancellation()
+            guard identity.matches(account) else { throw LiveSubscriptionError.invalidCredential }
+            let renewed = try await store.parsedSubscriptionCredential(profile: account, isActive: false)
+            guard renewed.loginVersion.hasNewAccessToken(comparedTo: version) else {
                 throw LiveSubscriptionError.unauthenticated
             }
             try Task.checkCancellation()
-            guard try await store.permitsSubscriptionCredentialRenewal(profile: account) else {
-                throw LiveSubscriptionError.unauthenticated
-            }
-            subscriptionAuthAttempts[account.id] = Date()
-            do {
-                let home = await store.profileHome(id: account.id)
-                let identity = try await codex.refreshIdentity(profileHome: home)
-                guard identity.matches(account) else { throw LiveSubscriptionError.invalidCredential }
-                try Task.checkCancellation()
-                let value = try await read()
-                subscriptionAuthAttempts.removeValue(forKey: account.id)
-                return value
-            } catch is CancellationError { throw CancellationError() }
-            catch LiveSubscriptionError.invalidCredential { throw LiveSubscriptionError.invalidCredential }
-            catch {
-                if Task.isCancelled { throw CancellationError() }
-                throw LiveSubscriptionError.unauthenticated
-            }
+            _ = await readQuota(account).value
+            try Task.checkCancellation()
+            return try await readLiveSubscription(account, using: client, mayRenew: false)
         }
     }
 
     public func switchAccount(to id: UUID, progress: SwitchProgress? = nil) async {
         guard !isMutating, !isAddingAccount else { return }
+        guard rejectedLogins[id] == nil else {
+            visibleError = OperationError(stage: nil, titleKey: "switch_failed", messageKey: "sign_in_again",
+                                          message: text("sign_in_again"), underlyingDescription: nil)
+            return
+        }
         let reviewedID = activeIdentityConfirmed ? activeAccountID : nil
         let reviewedLogin = accounts.contains { $0.id == reviewedID && !$0.isAPIProfile }
         isMutating = true
@@ -555,18 +669,19 @@ open class AccountController {
         }
     }
 
-    public func addAccount() {
+    public func addAccount(replacing target: UUID? = nil) {
         guard !isMutating, !isAddingAccount else { return }
+        if let target, target == activeAccountID || rejectedLogins[target] == nil { return }
         withBatchedUpdates {
             visibleError = nil
             isAddingAccount = true
         }
         addAccountTask = Task { [weak self] in
             guard let self else { return }
-            await self.performAddAccount()
+            await self.performAddAccount(replacing: target)
             self.isAddingAccount = false
             self.addAccountTask = nil
-            if !Task.isCancelled { self.refreshQuotas(all: true) }
+            if !Task.isCancelled { self.refreshQuotas(all: true, minimumAge: target == nil ? 5 : 0) }
         }
     }
 
@@ -574,8 +689,9 @@ open class AccountController {
         addAccountTask?.cancel()
     }
 
-    private func performAddAccount() async {
+    private func performAddAccount(replacing target: UUID?) async {
         let id = UUID()
+        let reviewed = rejectedLogins
         do {
             let home = try await store.createProfileDirectory(id: id)
             try Task.checkCancellation()
@@ -589,7 +705,24 @@ open class AccountController {
                 createdAt: Date(),
                 lastUsedAt: nil
             )
-            try await store.addProfile(profile)
+            if let target = target ?? accounts.first(where: { reviewed[$0.id] != nil && identity.matches($0) })?.id {
+                guard let existing = accounts.first(where: { $0.id == target && !$0.isAPIProfile }),
+                      let rejected = reviewed[target], rejected.version == rejectedLogins[target]?.version,
+                      target != activeAccountID, identity.matches(existing) else {
+                    throw AccountStoreError.activeCredentialMismatch
+                }
+                isMutating = true
+                defer { isMutating = false }
+                try await cancelUsageRefresh()
+                try Task.checkCancellation()
+                try await store.replaceRejectedLogin(profile: existing, version: rejected.version, from: id)
+                rejectedLogins[target] = nil
+                subscriptionAuthAttempts[target] = nil
+                lastQuotaAttempt[target] = nil
+                try await store.discardUnregisteredProfile(id: id)
+            } else {
+                try await store.addProfile(profile)
+            }
             let registry = try await store.loadRegistry()
             withBatchedUpdates { apply(registry) }
             await refreshSubscriptionSnapshots()
@@ -603,7 +736,10 @@ open class AccountController {
                 ]))
                 return
             }
-            if !(loginError is CancellationError) { reportError(loginError) }
+            if case AccountStoreError.activeCredentialMismatch = loginError {
+                visibleError = OperationError(stage: nil, titleKey: "operation_failed", messageKey: "login_mismatch",
+                                              message: text("login_mismatch"), underlyingDescription: nil)
+            } else if !(loginError is CancellationError) { reportError(loginError) }
         }
     }
 
@@ -900,6 +1036,8 @@ open class AccountController {
         activeAccountID = registry.activeAccountID
         usageFetchedAt = usageFetchedAt.filter { validIDs.contains($0.key) }
         lastQuotaAttempt = lastQuotaAttempt.filter { validIDs.contains($0.key) }
+        rejectedLogins = rejectedLogins.filter { validIDs.contains($0.key) }
+        subscriptionAuthAttempts = subscriptionAuthAttempts.filter { validIDs.contains($0.key) }
         usageStates = usageStates.filter { validIDs.contains($0.key) }
         subscriptionStates = subscriptionStates.filter { validIDs.contains($0.key) }
         subscriptionSnapshots = subscriptionSnapshots.filter { validIDs.contains($0.key) }

@@ -44,7 +44,11 @@
   }
   // Each window expires independently. Never infer 0% or 100% at rollover.
   function reading(a) {
-    return {...a, five: expired(a.reset5) ? null : percent(a.five),
+    const age = Date.now() / 1000 - a.fetchedAt;
+    const stale = a.stale || a.failed || a.needsLogin || (a.fetchedAt && (age < 0 || age >= 65));
+    // A rejected login cannot substantiate old percentages, even before reset.
+    if (a.needsLogin) return {...a, stale:true, five:null, week:null, reset5:null, reset7:null};
+    return {...a, stale, five: expired(a.reset5) ? null : percent(a.five),
       week: expired(a.reset7) ? null : percent(a.week)};
   }
   function freshness(a, detail) {
@@ -52,13 +56,15 @@
       detail ? 'Automatic quota reporting unavailable' : 'API quota unavailable');
     const when = timeLabel(a.fetchedAt,true);
     let state;
-    if (a.refreshing) state = t('刷新中','Updating');
-    else if (a.failed) state = t('刷新失败','Failed');
+    if (a.needsLogin) state = t('需重新登录','Sign in again');
+    else if (a.quotaError === 'cli_missing') state = t('未找到 Codex CLI','Codex CLI missing');
+    else if (a.refreshing) state = t('刷新中','Updating');
+    else if (a.failed) state = when ? t('刷新失败 · 缓存','Failed · Cached') : t('刷新失败','Failed');
     else if ((showFiveHour && expired(a.reset5)) || expired(a.reset7)) state = t('待刷新','Refresh due');
     else if (!when && a.five === null && a.week === null) state = t('暂无额度数据','No quota data');
     else if (a.stale || !when) state = t('缓存','Cached');
     else state = t('已更新','Updated');
-    if (detail && when && (a.refreshing || a.failed))
+    if (detail && when && (a.needsLogin || a.refreshing || (a.failed && !a.stale)))
       return t(`${state} · 上次更新 ${when}`,`${state} · Last updated ${when}`);
     return when ? `${state} · ${when}` : state;
   }
@@ -152,7 +158,9 @@
     list.innerHTML = accounts.map((a,index) => {
       const name = esc(label(a));
       const plan = esc(visiblePlan(a) || type(a));
-      const action = a.active ? `<span class="as-current">${icon('check')}${t('当前','Active')}</span>` :
+      const action = a.needsLogin
+        ? '<button type="button" data-choose="' + index + '" ' + (busy ? 'disabled' : '') + '>' + t('管理','Manage') + '</button>'
+        : a.active ? `<span class="as-current">${icon('check')}${t('当前','Active')}</span>` :
         `<button type="button" data-choose="${index}" aria-label="${t('切换到','Switch to')} ${name}" ${busy ? 'disabled' : ''}>${t('切换','Switch')}</button>`;
       return `<div class="as-item ${a.kind === 'api' ? 'as-api' : 'as-subscription'} ${a.active ? 'as-active' : ''}">
         <div class="as-label"><span class="as-avatar">${icon(a.kind === 'api' ? 'api' : 'user')}</span>
@@ -185,7 +193,7 @@
     let next = Infinity;
     for (const a of accounts) {
       if (a.kind === 'api') continue;
-      for (const epoch of [a.reset5,a.reset7]) {
+      for (const epoch of [a.reset5,a.reset7,a.fetchedAt ? a.fetchedAt + 65 : null]) {
         if (Number.isFinite(epoch) && epoch * 1000 > now) next = Math.min(next,epoch * 1000);
       }
     }
@@ -198,7 +206,7 @@
   function redraw() {
     // Keep buttons, focus and scroll position intact as individual accounts arrive.
     const layout = JSON.stringify([document.documentElement.lang,ready,busy,masked,showFiveHour,
-      accounts.map(a => [a.id,a.kind,a.active,label(a),masked ? '' : a.plan])]);
+      accounts.map(a => [a.id,a.kind,a.active,!!a.needsLogin,label(a),masked ? '' : a.plan])]);
     if (previousLayout !== layout) {
       previousLayout = layout;
       drawTrigger();
@@ -235,7 +243,13 @@
     const button = event.target.closest('[data-choose]');
     if (!button || busy) return;
     const target = accounts.find(a => a.id === button.profileId);
-    if (!target || target.active || !target.id) return;
+    if (!target || !target.id) return;
+    if (target.needsLogin) {
+      closePicker();
+      post('accountManage');
+      return;
+    }
+    if (target.active) return;
     closePicker();
     post('accountSwitch',target.id);
   };

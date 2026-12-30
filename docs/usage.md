@@ -76,6 +76,12 @@ See the [account switching checks](account-checks.md) for cancellation, failed w
 
 ### Troubleshoot a 401 or a quota timeout
 
+**Sign in again** means Aster has paused requests with a rejected login. It hides the old percentages and blocks switching to that profile. Other subscriptions continue to refresh. Relaunching Aster checks the login again.
+
+1. Open **Manage accounts**, select **Sign in again** for the affected profile and choose the same account in your browser. If it is the active account on macOS, sign in through Codex first, then choose **Add account → Register Current Account**.
+2. Check the plan and last update time. Aster preserves the saved profile’s note and position. On Windows and Linux, choose **Switch** if prompted to activate the new sign-in.
+3. If the service reports only a weekly quota, the five-hour field shows a dash. A network timeout preserves the last successful timestamp. Wait for the next automatic check or select **Refresh quotas**.
+
 - **Only older chats fail.** Start a new chat and check its provider. Existing conversations can retain their original provider. Aster leaves conversation history untouched.
 - **New chats fail too.** Verify the selected account, endpoint and sign-in or API key. A configuration conflict can mean another client changed the provider, model or key. Keep your recovery copy.
 - **Quota checks time out.** Check the Codex CLI and network connection. On Windows and Linux the isolated sign-in and quota processes honor an explicit `respect_system_proxy` preference. A slow plan lookup can time out without discarding a valid quota reading.

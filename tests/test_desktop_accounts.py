@@ -175,6 +175,70 @@ class DesktopAccountTests(unittest.TestCase):
         self.auth.write_bytes(login("first", "rotated"))
         self.assertTrue(self.call("list")["accounts"][0]["active"])
 
+    def test_reauth_keeps_new_login_separate_until_confirmed(self):
+        old, new, renewed = (login("first", token) for token in ("old", "new", "renewed"))
+        self.auth.write_bytes(old)
+        one = self.call("capture", name="Personal")["accounts"][0]["id"]
+        imported = self.store.import_login(new, target=one)
+        row, = imported["accounts"]
+        self.assertEqual(row["label"], "Personal")
+        self.assertFalse(row["active"] or row["canRemove"])
+        self.assertTrue(row["needsActivation"])
+        self.assertNotIn("supersededLogin", json.dumps(imported))
+        self.assertNotIn(profiles.login_stamp(old), json.dumps(imported))
+        self.assertEqual(self.auth.read_bytes(), old)
+        # A new host and a quota rotation must both respect the pending login.
+        self.store = DesktopAccounts(self.data, self.home)
+        self.auth.write_bytes(old + b"\n")
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("capture")
+        self.assertEqual(self.store.profile_auth(one), new)
+        self.store.refresh_auth(one, new, renewed)
+        self.assertEqual(self.auth.read_bytes(), old + b"\n")
+        self.assertTrue(self.activate(one)["accounts"][0]["active"])
+        self.assertEqual(self.auth.read_bytes(), renewed)
+        self.assertTrue(self.activate("restore")["accounts"][0]["active"])
+        self.assertEqual(self.auth.read_bytes(), renewed)
+
+    def test_switch_away_and_restore_cannot_undo_reauth_or_live_rotation(self):
+        self.auth.write_bytes(login("first"))
+        first = self.call("capture")["accounts"][0]["id"]
+        second = self.store.import_login(login("second"))["importedID"]
+        new = login("first", "new")
+        self.store.import_login(new, target=first)
+        self.activate(second)
+        self.assertEqual(self.store.profile_auth(first), new)
+        self.activate("restore")
+        self.assertEqual(self.auth.read_bytes(), new)
+        self.store.import_login(login("first", "another"), target=first)
+        rotated = login("first", "externally-rotated")
+        self.auth.write_bytes(rotated)
+        self.assertTrue(self.call("list")["accounts"][0]["active"])
+        self.assertEqual(self.store.profile_auth(first), rotated)
+        self.activate(second)
+        self.activate(first)
+        self.assertEqual(self.auth.read_bytes(), rotated)
+
+    def test_reauth_rejects_wrong_target_and_late_credential_write(self):
+        old, new = login("first"), login("first", "new")
+        self.auth.write_bytes(old)
+        one = self.call("capture")["accounts"][0]["id"]
+        two = self.store.import_login(login("second"))["importedID"]
+        saved = self.store.files / one / "auth.json"
+        before = self.store.registry.read_bytes()
+        for attempted in (login("second", "other"), login("different")):
+            with self.assertRaisesRegex(AccountError, "login_failed"):
+                self.store.import_login(attempted, target=one)
+        self.assertEqual(self.store.registry.read_bytes(), before)
+        self.assertEqual(self.store.profile_auth(two), login("second"))
+        self.assertEqual(saved.read_bytes(), old)
+        previous, expected = self.store.profile_state(one)
+        saved.write_bytes(new)
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.store.refresh_auth(one, previous, login("first", "late"), expected)
+        self.assertEqual(saved.read_bytes(), new)
+        self.assertEqual(self.auth.read_bytes(), old)
+
     @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
     def test_api_current_marker_requires_unchanged_provider(self):
         target = self.api()
@@ -215,6 +279,10 @@ class DesktopAccountTests(unittest.TestCase):
         scoped = b'profile = "work"\n[profiles.work]\n'
         for config in (scoped + b'model_provider = "manual"\n',
                        scoped + b'cli_auth_credentials_store = "keyring"\n',
+                       b'forced_login_method = "api"\n',
+                       scoped + b'forced_login_method = "api"\n',
+                       b'chatgpt_base_url = "https://test.invalid/backend-api"\n',
+                       scoped + b'chatgpt_base_url = "https://chatgpt.com/backend-api/other"\n',
                        b'openai_base_url = "https://test.invalid/v1"\n',
                        b'[model_providers.openai]\nbase_url = "https://test.invalid/v1"\n'):
             with self.subTest(config=config):
@@ -225,6 +293,10 @@ class DesktopAccountTests(unittest.TestCase):
                 self.assertEqual(self.auth.read_bytes(), login("first"))
                 self.assertEqual(self.config.read_bytes(), config)
                 self.assertFalse(self.store.activation.exists())
+        for slash in (b"", b"/"):
+            self.config.write_bytes(scoped + b'forced_login_method = "chatgpt"\n'
+                                    b'chatgpt_base_url = "https://chatgpt.com/backend-api' + slash + b'"\n')
+            self.assertTrue(self.call("list")["accounts"][0]["active"])
         self.config.write_bytes(scoped + b'model_provider = "openai"\n')
         with self.assertRaisesRegex(AccountError, "conflict"):
             self.call("review", id=self.api())
@@ -302,6 +374,8 @@ class DesktopAccountTests(unittest.TestCase):
         self.assertNotEqual(one, two)
         with self.assertRaisesRegex(AccountError, "conflict"):
             self.store.refresh_auth(one, member("first"), member("second"))
+        with self.assertRaisesRegex(AccountError, "login_failed"):
+            self.store.import_login(member("second"), target=one)
 
     def test_rotation_of_uncaptured_login_survives_restore(self):
         self.auth.write_bytes(login("acct-already-signed-in"))

@@ -78,22 +78,34 @@ async function checkQuota(context, url) {
     } else if (action !== 'list') return route.fulfill({ status: 400 });
     return route.fulfill({ json: { accounts: rows, busy: false } });
   });
-  await page.goto(url);
+  await page.goto(url + '&asterWindow=abcd1234abcd1234');
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(await page.title(), 'Aster [abcd1234abcd1234]');
   await page.locator('#asterIdentity').getByText('72%').waitFor();
   assert.deepEqual(polls.at(-1), { scope: 'active', opened: true });
   assert.equal(await page.locator('#asterIdentity .as-type').innerText(), 'Pro100');
   // The usage chart and the account details should occupy separate columns
   // in a maximized window, then stack again on a small laptop or at high DPI.
-  for (const width of [1366, 900, 488, 320]) {
-    await page.setViewportSize({width, height: 620});
+  for (const [width, height] of [[1920,1080], [2560,1440], [1366,620], [900,620], [512,760], [488,620], [320,620]]) {
+    // The test clock controls polling, but browser resize events use real frames.
+    await page.evaluate(() => {
+      window.afterResize = new Promise(resolve => window.addEventListener('resize', () => resolve(true), { once:true }));
+    });
+    await page.setViewportSize({width, height});
+    await page.waitForFunction(() => window.afterResize, null, { polling: 20 });
     await page.locator('body.ready').waitFor();
     const layout = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
       const account = box('#asterIdentity'), plot = box('.hero');
       return {split: plot.right <= account.left, stacked: account.bottom <= plot.top,
+        span: account.right - box('.desk-usage').left, header: box('.top').height,
         overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth};
     });
     assert.equal(layout.overflow, false, 'page overflow at ' + width);
+    if (width >= 1920) {
+      assert(layout.span >= width * .85, 'wide window leaves too much empty space at ' + width);
+      assert(layout.header >= height * .085, 'controls did not scale to ' + height);
+    }
     assert(width >= 900 ? layout.split : layout.stacked, 'unexpected dashboard layout at ' + width);
   }
   await page.setViewportSize({width: 488, height: 720});
@@ -107,6 +119,7 @@ async function checkQuota(context, url) {
   await second.filter({ hasText: '5h 36%' }).waitFor();
   assert.match(await page.locator('#asterManager .am-account').first().innerText(), /Pro100/);
   await page.clock.fastForward(6000);
+  assert.equal(await page.title(), 'Aster');
   assert.match(await second.textContent(), /5h — · 7d 61%/);
   assert.match(await page.locator('#asterManager .am-quota').first().textContent(), /5h 72% · 7d 83%/);
   Object.assign(next, { five: 99, reset5: now + 18000, fetchedAt: now + 25 });
@@ -130,6 +143,16 @@ async function checkQuota(context, url) {
   await page.clock.fastForward(25001);
   await first.locator('.am-current').waitFor();
   assert.equal(await switchFirst.count(), 0);
+  Object.assign(next, { needsLogin:true, failed:true, stale:true });
+  await page.clock.fastForward(25001);
+  await manager.locator('[data-am-id=second][data-am-action=relogin]').waitFor();
+  assert.equal(await manager.locator('[data-am-id=second][data-am-action=switch]').count(), 0);
+  assert.doesNotMatch(await second.textContent(), /\d+%/);
+  assert.match(await second.textContent(), /需重新登录|Sign in again/);
+  Object.assign(next, {needsLogin:false, failed:false, stale:false, fetchedAt:now+125});
+  await page.clock.fastForward(25001);
+  await manager.locator('[data-am-id=second][data-am-action=switch]').waitFor();
+  assert.match(await second.textContent(), /99%/);
   await page.close();
 }
 

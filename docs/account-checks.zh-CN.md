@@ -54,6 +54,10 @@ macOS 原生界面有[单独的测试](https://github.com/BeztBL/Aster/blob/7ce9
 
 在模拟配置的 Aster 标记后插入 `notify`，再改用 Windows 换行符。切换时应保留该项。更改托管服务地址、密钥或模型后再次切换，应报告冲突并保留现场。[配置恢复测试](../tests/test_desktop_accounts.py) · [Windows 重启测试](../tests/test_windows_restart.py)
 
+## 8. 某个订阅登录失效后，能否恢复？
+
+让一个测试账号返回 `401 token_invalidated`，另一个正常返回额度。检查前者隐藏旧百分比并显示「需重新登录」，多次刷新不会反复发送被撤销的登录信息。确认后者的更新时间继续推进。用错误账号重新授权应保留原配置，使用原账号授权后应恢复读取并保留备注、排序与当前选中账号。另行模拟网络超时，确认可自行重试。[Mac 用例](../tests/macos/QuotaRefresh.swift) · [Windows 和 Linux 用例](../tests/test_desktop_codex.py)
+
 ## 在本地复核
 
 在仓库根目录运行以下命令。桌面端和看板用例需要 Node.js、Playwright 和 Chromium。可用 `CHROME_PATH` 指定浏览器，macOS 原生测试另见[开发指南](../CONTRIBUTING.md#aster-account-changes)。

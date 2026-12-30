@@ -65,6 +65,13 @@ def _digest(raw):
     return sha256(raw).hexdigest() if raw is not None else None
 
 
+def login_stamp(raw):
+    """Compare validated logins locally, ignoring formatting and timestamps."""
+    tokens = json.loads(raw)["tokens"]
+    refresh = tokens.get("refresh_token")
+    return _digest(_json([tokens["access_token"], refresh if isinstance(refresh, str) else None]))
+
+
 def _encode(raw):
     return base64.b64encode(raw).decode("ascii") if raw is not None else None
 
@@ -304,6 +311,9 @@ def _matches_route(config, row):
     # Don't redirect it through a hand-configured OpenAI-compatible gateway.
     providers = setting("model_providers", {})
     return (setting("cli_auth_credentials_store", "file") == "file"
+            and setting("forced_login_method") in (None, "chatgpt")
+            and setting("chatgpt_base_url") in (None, "https://chatgpt.com/backend-api",
+                                                "https://chatgpt.com/backend-api/")
             and setting("openai_base_url") in (None, "https://api.openai.com/v1", "https://api.openai.com/v1/")
             and isinstance(providers, dict) and "openai" not in providers)
 
@@ -500,7 +510,7 @@ class DesktopAccounts:
         except (AccountError, OSError, AttributeError, ValueError):
             return None
 
-    def _current(self, row):
+    def _current(self, row, item):
         # The registry records the last selection. A manual login or provider
         # edit can invalidate it without notifying this dashboard.
         try:
@@ -513,8 +523,13 @@ class DesktopAccounts:
                     return True
                 # Verify the managed API table, allowing unrelated Codex edits.
                 _restore(state, raw)
-            elif not self._same_owner(_read(self.auth), self._owner(row)):
-                return False
+            else:
+                active = _read(self.auth)
+                if not self._same_owner(active, self._owner(row)):
+                    return False
+                if row.get("supersededLogin") == login_stamp(active):
+                    item["needsActivation"] = True
+                    return False
             return _matches_route(_parse((raw or b"").decode("utf-8")), row)
         except (AccountError, OSError, AttributeError, KeyError, TypeError, ValueError):
             return False
@@ -543,8 +558,8 @@ class DesktopAccounts:
             pid = row["id"]
             is_api = bool(row.get("apiProvider"))
             selected = reg.get("activeAccountID") == pid
-            item = dict(id=pid, label=self._label(row), active=selected and self._current(row),
-                        kind="api" if is_api else "account")
+            item = dict(id=pid, label=self._label(row), kind="api" if is_api else "account")
+            item["active"] = selected and self._current(row, item)
             if selected and not item["active"]:
                 # The activation record still needs this profile for switch/restore.
                 item["canRemove"] = False
@@ -607,11 +622,13 @@ class DesktopAccounts:
     def _owner(row):
         return [row["accountID"], row.get("member")] if row.get("accountID") else None
 
-    def _login(self, tx, reg, raw, name, capture):
+    def _login(self, tx, reg, raw, name, capture, target=None):
         alias = []
         identity = _identity(raw, alias)
         name = _name(name)
         row = next((r for r in reg["accounts"] if self._owner(r) == identity), None)
+        if target is not None:
+            _check(row and row["id"] == target, "login_failed")
         if row is None:
             row = self._new(reg)
             label = (alias[0] if alias else "Codex") + " " + row["id"][:6]
@@ -619,18 +636,29 @@ class DesktopAccounts:
         if name:
             row["displayName"] = name
         if capture:
+            # Saving the still-live old session must not undo a browser repair.
+            _check(row.get("supersededLogin") != login_stamp(raw))
+        row.pop("supersededLogin", None)
+        if capture:
             state = tx.load(self.activation)
             if state:
                 _check(self._matches(state, raw))
             if not state or not state.get("api"):
                 reg["activeAccountID"] = row["id"]
                 row["lastUsedAt"] = _date()
+        else:
+            # Browser sign-in saves a new session without activating it. Until
+            # confirmation, neither quota reads nor switching away may copy the
+            # old live login over it. A later, different Codex login wins again.
+            active = tx.read(self.auth)
+            if self._same_owner(active, identity) and login_stamp(active) != login_stamp(raw):
+                row["supersededLogin"] = login_stamp(active)
         tx.set(self._secret(row), raw)
         return dict(self._finish(tx, reg), importedID=row["id"])
 
-    def import_login(self, auth_bytes: bytes, name=""):
+    def import_login(self, auth_bytes: bytes, name="", target=None):
         tx = _Changes()
-        return self._login(tx, self._load(tx), auth_bytes, name, False)
+        return self._login(tx, self._load(tx), auth_bytes, name, False, target)
 
     def _credential(self, tx, row):
         _check(not row.get("apiProvider"), "unsupported")
@@ -638,26 +666,34 @@ class DesktopAccounts:
         _check(_identity(raw) == self._owner(row))
         return raw
 
-    def profile_auth(self, id):
+    def _live_login(self, row, active):
+        return (self._same_owner(active, self._owner(row))
+                and row.get("supersededLogin") != login_stamp(active))
+
+    def profile_state(self, id):
+        """Return the login to use and a guard against concurrent saved edits."""
         tx = _Changes()
         reg = self._load(tx)
         profile = self._find(reg, id)
         saved = self._credential(tx, profile)
         active = tx.read(self.auth)
-        if active and self._same_owner(active, self._owner(profile)):
-            return active
-        return saved
+        return (active if self._live_login(profile, active) else saved), saved
 
-    def refresh_auth(self, id, previous: bytes, updated: bytes):
+    def profile_auth(self, id):
+        return self.profile_state(id)[0]
+
+    def refresh_auth(self, id, previous: bytes, updated: bytes, previous_saved=None):
         tx = _Changes()
         row = self._find(self._load(tx), id)
         _check(_identity(updated) == self._owner(row) == _identity(previous))
         saved = self._credential(tx, row)
+        _check(saved == previous or saved == previous_saved)
         active = tx.read(self.auth)
-        if active == previous:
+        if self._live_login(row, active):
+            _check(active == previous)
             tx.set(self.auth, updated)
         else:
-            _check(saved == previous and not self._same_owner(active, self._owner(row)))
+            _check(saved == previous)
         tx.set(self._secret(row), updated)
         tx.commit()
 
@@ -760,10 +796,11 @@ class DesktopAccounts:
         except AccountError:
             active_identity = None
         owner = next((r for r in reg["accounts"] if active_identity and self._owner(r) == active_identity), None)
+        use_live = owner is not None and self._live_login(owner, auth)
         if self._same_owner(initial_auth, active_identity):
-            initial_auth = auth
+            initial_auth = self._credential(tx, owner) if owner and not use_live else auth
         signed_out = _signed_out(auth)
-        if owner:
+        if use_live:
             tx.set(self._secret(owner), auth)
         if not state and reg.get("activeAccountID") and not signed_out:
             _check(owner and owner["id"] == reg["activeAccountID"])
@@ -771,7 +808,7 @@ class DesktopAccounts:
             _check(state, "missing")
             target = next((r for r in reg["accounts"] if self._same_owner(initial_auth, self._owner(r))), None)
             if target:
-                initial_auth = auth if target is owner else self._credential(tx, target)
+                initial_auth = auth if target is owner and use_live else self._credential(tx, target)
             tx.set(self.auth, initial_auth)
             tx.set(self.config, original)
             reg["activeAccountID"] = target["id"] if target else None
@@ -782,7 +819,8 @@ class DesktopAccounts:
         # restoring a non-OpenAI provider while retaining the same auth.json.
         if pid == reg.get("activeAccountID"):
             _check(not target.get("apiProvider") and
-                   (signed_out or not _matches_route(_parse((config or b"").decode("utf-8")), target)), "active")
+                   (signed_out or (target is owner and not use_live)
+                    or not _matches_route(_parse((config or b"").decode("utf-8")), target)), "active")
         review = dict(id=pid, label=self._label(target), kind="account")
         key = None
         if target.get("apiProvider"):
@@ -793,7 +831,7 @@ class DesktopAccounts:
             # A file login replaces auth.json. Never overwrite an unrecognized
             # credential, even before a profile has been selected in Aster.
             _check(signed_out or active_identity is not None)
-            live = auth if target is owner else self._credential(tx, target)
+            live = auth if target is owner and use_live else self._credential(tx, target)
         configured, patch = _settings(original, target, key)
         try:
             live_id = _identity(live)

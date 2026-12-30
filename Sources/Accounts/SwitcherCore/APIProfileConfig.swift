@@ -55,6 +55,63 @@ public enum APIProviderPreset: String, CaseIterable, Sendable {
 struct APIProfileConfig: Codable {
     let original: Data?
     let activated: Data
+    // Older activations have no binding. An explicit nil owner means the
+    // API was selected while Codex was signed out.
+    struct LoginBinding: Codable { let owner: UUID? }
+    var loginBinding: LoginBinding?
+
+    private static func selection(_ config: [String: Any]) throws -> [String: Any] {
+        guard let name = config["profile"] as? String else { return config }
+        guard let profiles = config["profiles"] as? [String: Any],
+              let overrides = profiles[name] as? [String: Any] else {
+            throw APIProfileError.configurationConflict
+        }
+        return config.merging(overrides) { root, scoped in scoped is NSNull ? root : scoped }
+    }
+
+    /// Read a private copy of the settings through Codex.
+    /// No login file, user environment or network access is needed for this.
+    static func validateRoute(_ data: Data, profile: AccountProfile?, token: String?,
+                              scratch: URL, codex: URL) throws {
+        try data.write(to: scratch.appendingPathComponent("config.toml"), options: .atomic)
+        let editor = try CodexConfigEditor(executable: codex, codexHome: scratch)
+        let values = try selection(editor.initialConfig())
+        if let profile, let token {
+            try validateProvider(values, profile: profile, token: token)
+            return
+        }
+        let providers = values["model_providers"] as? [String: Any]
+        let openAI = values["openai_base_url"] as? String
+        let chatGPT = values["chatgpt_base_url"] as? String
+        guard profile == nil,
+              (values["model_provider"] as? String ?? "openai") == "openai",
+              providers?["openai"] == nil,
+              (values["cli_auth_credentials_store"] as? String ?? "file") == "file",
+              (values["forced_login_method"] as? String ?? "chatgpt") == "chatgpt",
+              openAI == nil || openAI == "https://api.openai.com/v1" || openAI == "https://api.openai.com/v1/",
+              chatGPT == nil || chatGPT == "https://chatgpt.com/backend-api" || chatGPT == "https://chatgpt.com/backend-api/"
+        else { throw APIProfileError.configurationConflict }
+    }
+
+    private static func validateProvider(_ values: [String: Any], profile: AccountProfile, token: String) throws {
+        let preset = profile.apiProvider.flatMap(APIProviderPreset.init(rawValue:))
+        let providerID = preset?.tomlProviderID ?? profile.customProviderID
+        let headers = preset.map { _ in ["x-openai-actor-authorization": "local-image-extension"] }
+        guard let endpoint = profile.apiEndpoint,
+              values["model_provider"] as? String == providerID,
+              let providers = values["model_providers"] as? [String: Any],
+              let route = providers[providerID] as? [String: Any],
+              route["base_url"] as? String == endpoint,
+              route["wire_api"] as? String == "responses",
+              route["requires_openai_auth"] as? Bool == false,
+              route["experimental_bearer_token"] as? String == token,
+              route["model_catalog_url"] as? String == preset?.modelCatalogURL,
+              route["http_headers"] as? [String: String] == headers,
+              ["env_key", "auth", "gateway_oauth", "credential_file", "usage_url", "env_http_headers",
+               "query_params", "aws"].allSatisfy({
+                  route[$0] == nil || route[$0] is NSNull
+              }) else { throw APIProfileError.configurationConflict }
+    }
 
     static func build(
         profile: AccountProfile,
@@ -100,34 +157,27 @@ struct APIProfileConfig: Codable {
         }
         settings.append(("model_providers.\(providerID)", provider))
         let editor = try CodexConfigEditor(executable: codex, codexHome: scratch)
-        _ = try editor.request(1, "initialize", [
-            "clientInfo": ["name": "codex-account-switcher", "version": SwitcherVersion.current]
-        ])
-        try editor.send(["method": "initialized"])
-        let initial = try editor.request(2, "config/read", [:])
-        let desktop = (initial["config"] as? [String: Any])?["desktop"] as? [String: Any]
+        let initial = try editor.initialConfig()
+        guard (initial["model_providers"] as? [String: Any])?[providerID] == nil else {
+            throw APIProfileError.configurationConflict
+        }
+        let desktop = initial["desktop"] as? [String: Any]
         if preset != nil, let efforts = desktop?["enabled-reasoning-efforts"] as? [String], !efforts.contains("ultra") {
             settings.append(("desktop.enabled-reasoning-efforts", efforts + ["ultra"]))
         }
         let edits = settings.map { ["keyPath": $0.0, "value": $0.1, "mergeStrategy": "replace"] }
         _ = try editor.request(3, "config/batchWrite", ["edits": edits])
         let result = try editor.request(4, "config/read", [:])
-        guard let values = result["config"] as? [String: Any],
-              values["model_provider"] as? String == providerID,
-              model == nil || values["model"] as? String == model else {
+        guard let raw = result["config"] as? [String: Any] else { throw APIProfileError.invalidConfiguration }
+        let values = try selection(raw)
+        try validateProvider(values, profile: profile, token: token)
+        guard model == nil || values["model"] as? String == model else {
             throw APIProfileError.invalidConfiguration
         }
         if preset != nil {
             guard let apiDesktop = values["desktop"] as? [String: Any],
                   apiDesktop["show-ultra-in-model-picker-slider"] as? Bool == true,
                   (apiDesktop["enabled-reasoning-efforts"] as? [String])?.contains("ultra") != false else {
-                throw APIProfileError.invalidConfiguration
-            }
-        } else {
-            guard let providers = values["model_providers"] as? [String: Any],
-                  let custom = providers[providerID] as? [String: Any],
-                  custom["base_url"] as? String == endpoint,
-                  custom["wire_api"] as? String == "responses" else {
                 throw APIProfileError.invalidConfiguration
             }
         }
@@ -180,20 +230,39 @@ struct APIProfileConfig: Codable {
         guard let newline = activated.firstIndex(of: 10) else { throw APIProfileError.invalidConfiguration }
         var updated = activated
         updated.insert(contentsOf: Data("model_catalog_json = ".utf8) + path + Data([10]), at: newline + 1)
-        return Self(original: original, activated: updated)
+        return Self(original: original, activated: updated, loginBinding: loginBinding)
+    }
+
+    // Codex can insert unrelated root settings above our marker. Keep their
+    // original order and only move the exact, unique comment for reversal.
+    private static func marker(in data: Data) -> (provider: String, range: Range<Data.Index>)? {
+        var found: (String, Range<Data.Index>)?
+        var start = data.startIndex
+        while start < data.endIndex, let end = data[start...].firstIndex(of: 10) {
+            let line = data[start..<end]
+            if line.drop(while: { $0 == 32 || $0 == 9 }).first == 91 { break }
+            if line.first == 35 {
+                let text = String(decoding: line.dropLast(line.last == 13 ? 1 : 0), as: UTF8.self)
+                let provider: String?
+                if text.hasPrefix(CustomAPI.markerPrefix) {
+                    let id = String(text.dropFirst(CustomAPI.markerPrefix.count))
+                    guard id.range(of: #"^aster-[0-9a-f]{32}$"#, options: .regularExpression) != nil else { return nil }
+                    provider = id
+                } else {
+                    provider = APIProviderPreset.allCases.first(where: { $0.marker == text })?.rawValue
+                }
+                if let provider {
+                    guard found == nil else { return nil }
+                    found = (provider, start..<(end + 1))
+                }
+            }
+            start = end + 1
+        }
+        return found
     }
 
     static func markedProvider(in data: Data?) -> String? {
-        guard let data else { return nil }
-        if data.starts(with: CustomAPI.markerPrefix.utf8) {
-            let prefix = data.dropFirst(CustomAPI.markerPrefix.utf8.count)
-            guard prefix.dropFirst(38).first == 10 else { return nil }
-            let id = String(decoding: prefix.prefix(38), as: UTF8.self)
-            return id.range(of: #"^aster-[0-9a-f]{32}$"#, options: .regularExpression) != nil ? id : nil
-        }
-        return APIProviderPreset.allCases.first { preset in
-            data.starts(with: (preset.marker + "\n").utf8)
-        }?.rawValue
+        data.flatMap { marker(in: $0)?.provider }
     }
 
     static func isMarked(_ data: Data?) -> Bool {
@@ -202,8 +271,11 @@ struct APIProfileConfig: Codable {
 
     func restoring(current: Data, scratch: URL) throws -> Data? {
         guard let activeProvider = Self.markedProvider(in: activated),
-              activeProvider == Self.markedProvider(in: current) else { throw APIProfileError.configurationConflict }
+              let marker = Self.marker(in: current), marker.provider == activeProvider else {
+            throw APIProfileError.configurationConflict
+        }
         if current == activated { return original }
+        let current = current[marker.range] + current[..<marker.range.lowerBound] + current[marker.range.upperBound...]
         // Apply the reverse of the activation diff to keep independent edits.
         if !activeProvider.hasPrefix("aster-"),
            let merged = try merge(current: current, activated: activated, scratch: scratch) {
@@ -342,11 +414,14 @@ private final class CodexConfigEditor {
     private let timeout: DispatchWorkItem
 
     init(executable: URL, codexHome: URL) throws {
-        process.executableURL = executable
-        process.arguments = ["app-server", "--listen", "stdio://"]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        process.arguments = ["-p", "(version 1)(allow default)(deny network*)",
+                             executable.path, "app-server", "--listen", "stdio://"]
         process.currentDirectoryURL = codexHome
         process.environment = [
             "CODEX_HOME": codexHome.path,
+            "HOME": codexHome.path,
+            "CFFIXED_USER_HOME": codexHome.path,
             "PATH": "/usr/bin:/bin",
         ]
         process.standardInput = input
@@ -363,6 +438,16 @@ private final class CodexConfigEditor {
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
         process.waitUntilExit()
+    }
+
+    func initialConfig() throws -> [String: Any] {
+        _ = try request(1, "initialize", [
+            "clientInfo": ["name": "codex-account-switcher", "version": SwitcherVersion.current]
+        ])
+        try send(["method": "initialized"])
+        let result = try request(2, "config/read", [:])
+        guard let values = result["config"] as? [String: Any] else { throw APIProfileError.invalidConfiguration }
+        return values
     }
 
     func send(_ message: [String: Any]) throws {

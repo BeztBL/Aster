@@ -1041,7 +1041,7 @@ public struct CodexClient: AccountClient {
     }
 
     public func login(profileHome: URL) async throws -> AccountIdentity {
-        try await withSession(profileHome: profileHome) { session in
+        try await withSession(profileHome: profileHome, useProfileAuthenticationOnly: true) { session in
             let start = try await session.request(
                 method: "account/login/start",
                 id: 1,

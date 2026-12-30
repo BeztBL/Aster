@@ -46,6 +46,7 @@ private enum AccountWindows {
         try await snapshot("manage", width, 770, list(.list))
         try await snapshot("settings", width, 714, list(.settings))
         try await snapshot("add", width, 525, list(.form(.add)))
+        try await snapshot("renew", 528, 390, list(.form(.renew(personal.id))))
         let keyForm = ManageAccountsView(model: model, form: .add, onDone: {}, editingKey: true)
         try await snapshot("keyForm", width, 655, AsterSurface(clarity: model.clarity) {
             keyForm.padding(22)

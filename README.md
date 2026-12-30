@@ -2,7 +2,7 @@
   <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster 2.0</h1>
+<h1 align="center">Aster 2.0.1</h1>
 
 <p align="center"><strong>Track AI coding usage, estimate API costs and manage Codex accounts and quotas on your desktop.</strong></p>
 
@@ -29,11 +29,13 @@
 
 **No sign-in is needed to view usage.** Aster reads local Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness records. You can also import an xAI billing CSV. Pick a time range and filter by model, conversation or account. Filtering history leaves your active login unchanged.
 
-On Windows and Linux, resize the new home view to see trends, your current account and usage by tool side by side. Keep it narrow for a quick quota check. On macOS, use the native menu bar panel.
+On Windows and Linux, Aster requests a compact window for quick quota checks in supported browsers. Expand it to see trends, your current account and usage by tool side by side. The dashboard scales to fill more of a large screen. On macOS, use the native menu bar panel.
 
 ## Check quota before switching
 
 Open the account picker to compare plans and remaining five-hour and weekly quotas. Each subscription refreshes independently. Aster shows the last successful read and hides expired values. Custom API profiles use a URL and key and are excluded from subscription checks.
+
+If Codex rejects a sign-in, Aster hides that account’s old quotas and shows **Sign in again**. Other accounts keep refreshing. A network timeout triggers an automatic retry.
 
 <p align="center">
   <img src="docs/images/v2/compact.en.jpg" width="47%" alt="Compact dashboard with account quotas">
@@ -43,7 +45,7 @@ Open the account picker to compare plans and remaining five-hour and weekly quot
 
 <a id="install"></a>
 
-## Download Aster 2.0
+## Download Aster 2.0.1
 
 | Platform | Latest release | Run after extracting |
 | --- | --- | --- |

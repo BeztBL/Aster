@@ -36,14 +36,14 @@ def app_browser():
 def work_area():
     """GDK reports logical screen units under both Wayland and X11."""
     # Isolate optional GDK initialization from the background HTTP threads.
-    # Without GDK leave size negotiation to the browser and compositor.
+    # Without GDK the launcher still requests a compact default size.
     try:
         result = subprocess.run([sys.executable, "-B", __file__, "--work-area"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=1, check=True)
-        width, height = map(int, result.stdout.split())
+        x, y, width, height = map(int, result.stdout.split())
         if width > 24 and height > 24:
-            return width, height
+            return x, y, width, height
     except (ValueError, OSError, subprocess.SubprocessError):
         pass
     return None
@@ -55,10 +55,18 @@ def _print_work_area():
     from gi.repository import Gdk
     display = Gdk.Display.get_default() or Gdk.Display.open(None)
     if display:
-        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        monitor = None
+        if not os.environ.get("WAYLAND_DISPLAY"):
+            # X11 exposes global pointer coordinates. Wayland owns placement.
+            seat = display.get_default_seat()
+            pointer = seat and seat.get_pointer()
+            if pointer:
+                _, x, y = pointer.get_position()
+                monitor = display.get_monitor_at_point(x, y)
+        monitor = monitor or display.get_primary_monitor() or display.get_monitor(0)
         if monitor:
             rect = monitor.get_workarea()
-            print(rect.width, rect.height)
+            print(rect.x, rect.y, rect.width, rect.height)
 
 
 if __name__ == "__main__":

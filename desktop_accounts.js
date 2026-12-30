@@ -67,6 +67,7 @@
       storage: ['请检查账号目录和 Codex 配置的读写权限。', 'Check access to the accounts folder and Codex settings.'],
       python_required: ['此配置需要 Python 3.11 或更高版本。', 'This configuration needs Python 3.11 or later.'],
       cli_missing: ['请安装 Codex CLI，并确保可从 PATH 启动。', 'Install the Codex CLI and make sure it is on PATH.'],
+      login_required: ['登录已失效，请重新登录此账号后再切换。','Sign in to this account again before switching.'],
       login_failed: ['未完成登录，请重试。', 'Sign-in did not complete. Try again.'],
       quota_unavailable: ['暂无可更新的订阅额度。请检查登录状态。', 'No quota update available. Check your subscription sign-in.'],
       busy: ['有其他操作正在进行，请稍后重试。', 'Another operation is in progress. Try again shortly.']
@@ -106,7 +107,7 @@
     listLayout = undefined;
   }
   function layout(state) {
-    return JSON.stringify([state.canRestore, state.accounts.map(a => [a.id,a.kind,a.label,a.plan,a.active,a.canRemove])]);
+    return JSON.stringify([state.canRestore, state.accounts.map(a => [a.id,a.kind,a.label,a.plan,a.active,a.canRemove,!!a.needsLogin,!!a.needsActivation])]);
   }
   function updateList(state) {
     if (pending || !listLayout) return;
@@ -129,26 +130,28 @@
       if (!line) continue;
       const now = Date.now()/1000;
       const meter = (period, value, reset) => {
-        const amount = Number.isFinite(value) && value >= 0 && value <= 100 && (!reset || reset > now)
+        const amount = !a.needsLogin && Number.isFinite(value) && value >= 0 && value <= 100 && (!reset || reset > now)
           ? Math.round(value) : null;
         const bar = node('span','meter',period + ' ',node('b',null,amount === null ? '—' : amount + '%'));
         bar.style.setProperty('--left', (amount ?? 0) + '%');
         if (amount !== null && amount <= 10) bar.classList.add('am-low');
-        if (reset > now) bar.title = t('重置时间 ', 'Resets ') + new Date(reset * 1000).toLocaleString();
+        if (!a.needsLogin && reset > now) bar.title = t('重置时间 ', 'Resets ') + new Date(reset * 1000).toLocaleString();
         return bar;
       };
       const time = a.fetchedAt ? new Date(a.fetchedAt * 1000).toLocaleTimeString([], {
         hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false
       }) : '';
       const due = [a.reset5, a.reset7].some(epoch => epoch > 0 && epoch <= now);
-      const state = a.refreshing ? t('刷新中','Updating') :
-        a.failed ? t('刷新失败','Refresh failed') : due ? t('待刷新','Refresh due') :
-        a.stale && time ? t('缓存','Cached') : time ? t('已更新','Updated') : t('暂无数据','No data');
+      const state = a.needsLogin ? t('需重新登录','Sign in again') :
+        a.quotaError === 'cli_missing' ? t('未找到 Codex CLI','CLI missing') :
+        a.refreshing ? t('刷新中','Updating') :
+        a.failed ? (time ? t('刷新失败 · 缓存','Failed · Cached') : t('刷新失败','Refresh failed')) : due ? t('待刷新','Refresh due') :
+        (a.stale || now-a.fetchedAt >= 65) && time ? t('缓存','Cached') : time ? t('已更新','Updated') : t('暂无数据','No data');
       const freshness = node('span','freshness',' ' + state, time ? ' ' + time : '');
       if (time) freshness.title = t('上次更新 ','Last updated ') + new Date(a.fetchedAt * 1000).toLocaleString();
       line.replaceChildren(meter('5h',a.five,a.reset5),node('span','separator',' · '),
         meter('7d',a.week,a.reset7),freshness);
-      line.classList.toggle('am-stale', !a.refreshing && Boolean(due || a.stale || a.failed));
+      line.classList.toggle('am-stale', !a.refreshing && Boolean(due || a.stale || a.failed || a.needsLogin || now-a.fetchedAt >= 65));
     }
   }
   function close() {
@@ -230,13 +233,18 @@
       const {id,active} = account;
       const api = account.kind === 'api';
       const name = !hidden && account.label ? account.label : (api ? 'API' : t('账号','Account')) + ' ' + (i+1);
-      const type = api ? t('自定义 API','Custom API') : (!hidden && account.plan || t('订阅账号','Subscription'));
+      const type = account.needsActivation ? t('登录已更新，切换后生效','Switch to use the new sign-in') :
+        api ? t('自定义 API','Custom API') : (!hidden && account.plan || t('订阅账号','Subscription'));
       const item = profile(api ? 'api' : 'user', name, type);
       item.classList.add('am-account');
       const actions = node('div','actions');
       if (!api) actions.append(button('rename',t('重命名','Rename') + ' ' + name,() =>
         rename(id,hidden ? '' : account.label), 'icon','edit',id));
-      if (active) {
+      if (!api && account.needsLogin) {
+        if (!active && account.canRemove !== false)
+          actions.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
+        actions.append(button('relogin',t('重新登录','Sign in again'),() => login(id),'secondary',null,id));
+      } else if (active) {
         item.classList.add('am-active');
         actions.append(node('span','current',icon('check'),t('当前','Active')));
       } else {
@@ -275,22 +283,31 @@
       body.append(row);
     }
     option('login','login',t('使用浏览器登录','Browser sign-in'),
-      t('通过 Codex CLI 登录新账号。','Sign in with the Codex CLI.'),t('登录','Sign in'),login);
+      t('通过 Codex CLI 登录新账号。','Sign in with the Codex CLI.'),t('登录','Sign in'),() => login());
     option('capture','user',t('保存当前登录','Save current login'),
       t('读取本机的 Codex 文件登录。','Use the local Codex login file.'),t('保存','Save'),
       () => perform({action:'capture'},state => showAccounts(state,t('登录已保存。','Login saved.'))));
     option('api','api',t('自定义 API','Custom API'),
       t('输入服务地址和 API 密钥。','Enter a base URL and API key.'),t('配置','Set up'),() => apiForm());
   }
-  function login() {
-    perform({action:'login'},state => {
-      if (state.login === 'complete') return showAccounts(state,t('已登录。','Signed in.'));
+  function login(repairID) {
+    const success = state => {
+      const repaired = repairID && state.accounts.find(a => a.id === repairID);
+      const message = !repairID ? t('已登录。','Signed in.') :
+        !repaired || repaired.needsLogin ? t('该账号仍需授权，请使用原账号登录。','Sign in with the original account to renew it.') :
+        repaired.active ? t('登录已更新。','Sign-in renewed.') :
+        t('登录已更新。选择“切换”即可启用。','Sign-in renewed. Select Switch to activate it.');
+      showAccounts(state,message);
+    };
+    perform(repairID ? {action:'login',id:repairID} : {action:'login'},state => {
+      if (state.login === 'complete') return success(state);
       if (state.login !== 'pending') throw new Error('login_failed');
       signingIn = true;
-      const cancel = () => { stopLogin(); add(); };
+      const cancel = () => { stopLogin(); repairID ? manage() : add(); };
       screen(t('等待登录','Waiting for sign-in'),cancel);
       body.append(profile('login',t('在浏览器中继续','Continue in your browser'),
-        t('登录完成后，新账号会出现在这里。','The new account will appear here when sign-in finishes.')));
+        repairID ? t('请用原账号重新登录，登录后可选择切换。','Sign in with the original account. You can then select Switch.') :
+          t('登录完成后，新账号会出现在这里。','The new account will appear here when sign-in finishes.')));
       footer.append(button('cancel-login',t('取消登录','Cancel sign-in'),cancel,'secondary'));
       const current = revision;
       async function poll() {
@@ -303,7 +320,7 @@
           }
           signingIn = false;
           if (snapshot.login !== 'complete') throw new Error('login_failed');
-          showAccounts(snapshot,t('已登录。','Signed in.'));
+          success(snapshot);
         } catch (err) {
           if (current !== revision) return;
           cancel();
@@ -472,6 +489,8 @@
       const state = await request({action:'refresh'});
       if (!state.accounts.some(a => a.kind === 'account')) {
         result.textContent = t('暂无需要刷新的订阅账号。','No subscriptions to refresh.');
+      } else if (state.accounts.some(a => a.needsLogin)) {
+        result.textContent = t('有账号需要重新登录，请打开「管理账号」。','Open Manage accounts to renew expired sign-ins.');
       } else if (state.refreshFailed > 0) {
         const n = state.refreshFailed;
         result.textContent = t(`部分额度已更新，${n} 个账号刷新失败。`,

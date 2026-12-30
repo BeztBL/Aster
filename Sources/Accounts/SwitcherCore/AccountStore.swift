@@ -25,6 +25,9 @@ public actor AccountStore: AccountStoring {
     private let fileManager: FileManager
     private let legacyBaseURL: URL?
     private var registry: AccountRegistry?
+    #if os(macOS)
+    private var validatedRoute: (config: Data, profileID: UUID?)?
+    #endif
     private var usageCache: UsageCache?
 
     public init(
@@ -242,12 +245,46 @@ public actor AccountStore: AccountStoring {
         return parsed
     }
 
-    private func readVerifiedSubscriptionCredential(
+    /// A CLI quota read may rotate a copy while Desktop still holds its predecessor.
+    /// Only prefer a demonstrably newer, usable login belonging to the same profile.
+    /// The caller decides whether to save it. Polls never replace Desktop's auth.json.
+    func selectCredential(profile: AccountProfile, live: Data?, saved: Data) throws -> Data {
+        func matching(_ bytes: Data) -> ParsedCredential? {
+            guard !profile.isAPIProfile, bytes.count <= ParsedCredential.maximumCredentialBytes,
+                  let parsed = try? ParsedCredential.decode(bytes), !parsed.hasAPIKey,
+                  parsed.localIdentity?.matches(profile) == true else { return nil }
+            return parsed
+        }
+        guard let live, let current = matching(live) else {
+            guard matching(saved) != nil else { throw AccountStoreError.activeCredentialMismatch }
+            return saved
+        }
+        if live != saved, let local = matching(saved),
+           let newer = local.lastRefresh, let older = current.lastRefresh, newer > older,
+           newer <= Date().addingTimeInterval(60),
+           local.loginVersion.canRenew,
+           (try? local.validatedSubscriptionLogin(expectedAccountID: profile.accountID,
+                                                   expectedEmail: profile.email)) != nil {
+            return saved
+        }
+        return live
+    }
+
+    func readVerifiedSubscriptionCredential(
         profile: AccountProfile,
         isActive: Bool
     ) throws -> (parsed: ParsedCredential, bytes: Data) {
-        let home = isActive ? activeHomeURL : profileHome(id: profile.id)
-        let bytes = try readChecked(home.appending(path: "auth.json"))
+        let saved = profileHome(id: profile.id).appending(path: "auth.json")
+        let bytes: Data
+        if isActive {
+            // A stale active ID must never silently select a different live login.
+            guard let live = try readActiveCredential(), live.identity.matches(profile) else {
+                throw AccountStoreError.activeCredentialMismatch
+            }
+            bytes = try selectCredential(profile: profile, live: live.bytes, saved: (try? readChecked(saved)) ?? live.bytes)
+        } else {
+            bytes = try readChecked(saved)
+        }
         guard bytes.count <= ParsedCredential.maximumCredentialBytes else {
             throw AccountStoreError.activeCredentialMismatch
         }
@@ -257,16 +294,19 @@ public actor AccountStore: AccountStoring {
         } catch {
             throw CodexClientError.identityUnavailable
         }
-        guard let identity = parsed.localIdentity, identity.matches(profile) else {
+        guard !parsed.hasAPIKey, let identity = parsed.localIdentity, identity.matches(profile) else {
             throw AccountStoreError.activeCredentialMismatch
         }
         return (parsed, bytes)
     }
 
     public func permitsSubscriptionCredentialRenewal(profile: AccountProfile) throws -> Bool {
-        _ = try parsedSubscriptionCredential(profile: profile, isActive: false)
+        let saved = try parsedSubscriptionCredential(profile: profile, isActive: false)
+        guard saved.loginVersion.canRenew else { return false }
         guard activeCredentialExists() else { return true }
-        guard let current = try CredentialIdentity.decode(readChecked(activeHomeURL.appending(path: "auth.json"))) else { return false }
+        let live = try ParsedCredential.decode(readChecked(activeHomeURL.appending(path: "auth.json")))
+        guard !live.hasAPIKey, !live.loginVersion.sharesRefreshToken(with: saved.loginVersion),
+              let current = live.localIdentity else { return false }
         if current.accountID == profile.accountID { return false }
         if let email = current.email, let expected = profile.email,
            email.caseInsensitiveCompare(expected) == .orderedSame { return false }
@@ -365,11 +405,37 @@ public actor AccountStore: AccountStoring {
         if fileManager.fileExists(atPath: directory.path) { try removeProfileDirectory(directory) }
     }
 
+    /// Replace only the rejected login reviewed before browser sign-in. Preserve
+    /// local notes, UUID, usage history, and the current Desktop account.
+    func replaceRejectedLogin(profile: AccountProfile, version: LoginVersion, from temporaryID: UUID) throws {
+        let registry = try loadRegistry()
+        guard registry.activeAccountID != profile.id, !profile.isAPIProfile,
+              registry.accounts.contains(profile), !registry.accounts.contains(where: { $0.id == temporaryID }),
+              try readActiveCredential()?.identity.matches(profile) != true else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        let bytes = try readChecked(profileHome(id: temporaryID).appending(path: "auth.json"))
+        guard bytes.count <= ParsedCredential.maximumCredentialBytes,
+              let parsed = try? ParsedCredential.decode(bytes), !parsed.hasAPIKey,
+              parsed.localIdentity?.matches(profile) == true,
+              (try? parsed.validatedSubscriptionLogin(expectedAccountID: profile.accountID,
+                                                       expectedEmail: profile.email)) != nil,
+              parsed.loginVersion != version,
+              try parsedSubscriptionCredential(profile: profile, isActive: false).loginVersion == version else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        try Task.checkCancellation()
+        try secureAtomicWrite(bytes, to: profileHome(id: profile.id).appending(path: "auth.json"))
+    }
+
     private func registerActiveIdentity(_ identity: AccountIdentity, credential bytes: Data) throws {
         let current = try loadRegistry()
         if let profile = current.accounts.first(where: { !$0.isAPIProfile && identity.matches($0) }) {
             let destination = profileHome(id: profile.id).appending(path: "auth.json")
-            if try readChecked(destination) != bytes { try secureAtomicWrite(bytes, to: destination) }
+            let saved = try readChecked(destination)
+            if saved != bytes, try selectCredential(profile: profile, live: bytes, saved: saved) == bytes {
+                try secureAtomicWrite(bytes, to: destination)
+            }
             if current.activeAccountID != profile.id { try commitActiveAccountID(profile.id) }
         } else {
             let candidate = AccountProfile(id: UUID(), displayName: identity.suggestedDisplayName,
@@ -395,13 +461,12 @@ public actor AccountStore: AccountStoring {
     /// while its quota reader is running. Full synchronization happens separately.
     func observedActiveAccountID(in profiles: [AccountProfile]) throws -> UUID? {
         #if os(macOS)
-        if let provider = APIProfileConfig.markedProvider(in: try optionalContents(configURL)) {
-            guard let api = profiles.first(where: { $0.apiProvider == provider }),
-                  fileManager.fileExists(atPath: activationURL.path) else { throw AccountStoreError.activeProfileMissing }
-            return api.id
-        }
+        if let api = try checkedActiveAPI(in: profiles) { return api.id }
         #endif
         guard let (_, identity) = try readActiveCredential() else { return nil }
+        #if os(macOS)
+        try validateSubscriptionRoute()
+        #endif
         guard let profile = profiles.first(where: { !$0.isAPIProfile && identity.matches($0) }) else {
             throw AccountStoreError.activeProfileMissing
         }
@@ -442,7 +507,8 @@ public actor AccountStore: AccountStoring {
             }
             if let profile = current.accounts.first(where: { !$0.isAPIProfile && identity.matches($0) }) {
                 let home = profileHome(id: profile.id)
-                if try readChecked(home.appending(path: "auth.json")) != bytes {
+                let saved = try readChecked(home.appending(path: "auth.json"))
+                if saved != bytes, try selectCredential(profile: profile, live: bytes, saved: saved) == bytes {
                     try await beforeUpdatingProfile(home)
                     try Task.checkCancellation()
                     guard activeCredentialExists(),
@@ -461,8 +527,15 @@ public actor AccountStore: AccountStoring {
         guard current.activeAccountID != id else {
             throw AccountStoreError.cannotRemoveActiveAccount
         }
-        guard current.accounts.contains(where: { $0.id == id }) else {
+        guard let removing = current.accounts.first(where: { $0.id == id }) else {
             throw AccountStoreError.profileNotFound
+        }
+        // An API overlay can retain the underlying Desktop subscription.
+        // Removing its owner would strand that login on the next switch.
+        if !removing.isAPIProfile,
+           current.accounts.contains(where: { $0.id == current.activeAccountID && $0.isAPIProfile }),
+           try readActiveCredential()?.identity.matches(removing) == true {
+            throw AccountStoreError.cannotRemoveActiveAccount
         }
         var cache = try loadUsageCache()
         if cache.entries.contains(where: { $0.profileID == id }) {
@@ -521,14 +594,21 @@ public actor AccountStore: AccountStoring {
         guard let activeID = current.activeAccountID else {
             throw AccountStoreError.activeProfileMissing
         }
-        guard current.accounts.contains(where: { $0.id == activeID }) else {
+        guard let profile = current.accounts.first(where: { $0.id == activeID }) else {
             throw AccountStoreError.activeProfileMissing
         }
         let source = activeHomeURL.appending(path: "auth.json")
         guard fileManager.fileExists(atPath: source.path) else {
             throw AccountStoreError.activeCredentialMissing
         }
-        try copyCredential(from: source, to: profileHome(id: activeID).appending(path: "auth.json"))
+        let live = try readChecked(source)
+        guard try CredentialIdentity.decode(live)?.matches(profile) == true else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        let destination = profileHome(id: activeID).appending(path: "auth.json")
+        let saved = (try? readChecked(destination)) ?? Data()
+        let selected = try selectCredential(profile: profile, live: live, saved: saved)
+        if saved != selected { try secureAtomicWrite(selected, to: destination) }
     }
 
     public func activateTargetCredential(id: UUID) throws {
@@ -779,13 +859,68 @@ extension AccountStore {
         profileHome(id: id).appending(path: "api-key")
     }
 
-    private func syncAPIProfile() throws -> AccountRegistry? {
-        let current = try loadRegistry()
-        guard let provider = APIProfileConfig.markedProvider(in: try optionalContents(configURL)) else { return nil }
-        guard let api = current.accounts.first(where: { $0.apiProvider == provider }) else {
+    private func token(for profile: AccountProfile) throws -> String {
+        guard let raw = try optionalContents(apiKeyURL(for: profile.id)) else { throw APIProfileError.invalidToken }
+        if profile.isCustomAPI, let endpoint = profile.apiEndpoint {
+            return try Self.decoder.decode(CustomAPIKey.self, from: raw).checked(for: endpoint)
+        }
+        guard profile.apiProvider.flatMap(APIProviderPreset.init(rawValue:)) != nil,
+              let key = String(data: raw, encoding: .utf8), CustomAPI.validToken(key) else {
+            throw APIProfileError.invalidToken
+        }
+        return key
+    }
+
+    private func validateRoute(_ bytes: Data?, profile: AccountProfile? = nil, codex: URL? = nil) throws {
+        guard let bytes, !bytes.isEmpty else {
+            if profile != nil { throw APIProfileError.configurationConflict }
+            return
+        }
+        if validatedRoute?.config == bytes, validatedRoute?.profileID == profile?.id { return }
+        let scratch = baseURL.appending(path: ".route-\(UUID())", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fileManager.removeItem(at: scratch) }
+        try APIProfileConfig.validateRoute(bytes, profile: profile, token: profile.map { try token(for: $0) },
+                                           scratch: scratch, codex: codex ?? findCodexConfigEditor())
+        validatedRoute = (bytes, profile?.id)
+    }
+
+    func validateSubscriptionRoute() throws {
+        let bytes = try optionalContents(configURL)
+        guard !APIProfileConfig.isMarked(bytes), !fileManager.fileExists(atPath: activationURL.path) else {
+            throw APIProfileError.configurationConflict
+        }
+        try validateRoute(bytes)
+        guard try optionalContents(configURL) == bytes else { throw APIProfileError.configurationConflict }
+    }
+
+    func checkedActiveAPI(in profiles: [AccountProfile]) throws -> AccountProfile? {
+        let config = try optionalContents(configURL)
+        guard let provider = APIProfileConfig.markedProvider(in: config) else {
+            // A missing marker with a surviving backup must not import an
+            // unrelated login or stack a second overlay on the active one.
+            guard !fileManager.fileExists(atPath: activationURL.path) else { throw APIProfileError.configurationConflict }
+            return nil
+        }
+        guard let api = profiles.first(where: { $0.apiProvider == provider }) else {
             throw AccountStoreError.activeProfileMissing
         }
-        guard fileManager.fileExists(atPath: activationURL.path) else { throw APIProfileError.missingActivation }
+        guard let backup = try optionalContents(activationURL) else { throw APIProfileError.missingActivation }
+        let activation = try Self.decoder.decode(APIProfileConfig.self, from: backup)
+        guard APIProfileConfig.markedProvider(in: activation.activated) == provider else {
+            throw APIProfileError.configurationConflict
+        }
+        try validateRoute(config, profile: api)
+        guard try optionalContents(configURL) == config else { throw APIProfileError.configurationConflict }
+        return api
+    }
+
+    private func syncAPIProfile() throws -> AccountRegistry? {
+        let current = try loadRegistry()
+        guard let api = try checkedActiveAPI(in: current.accounts) else {
+            if activeCredentialExists() { try validateSubscriptionRoute() }
+            return nil
+        }
         if current.activeAccountID != api.id { try commitActiveAccountID(api.id) }
         return try loadRegistry()
     }
@@ -798,9 +933,29 @@ extension AccountStore {
         let authURL = activeHomeURL.appending(path: "auth.json")
         let beforeAuth = try optionalContents(authURL)
         let currentIsAPI = APIProfileConfig.isMarked(beforeConfig)
-        let hasLiveAuth = beforeAuth.map { !ParsedCredential.isSignedOutPlaceholder($0) } ?? false
-        guard APIProfileConfig.markedProvider(in: beforeConfig) == original?.apiProvider,
-              currentIsAPI || !hasLiveAuth || original != nil else {
+        let previousActivationBytes = try optionalContents(activationURL)
+        let previous = try previousActivationBytes.map { try Self.decoder.decode(APIProfileConfig.self, from: $0) }
+        guard currentIsAPI == (previous != nil),
+              APIProfileConfig.markedProvider(in: beforeConfig) == original?.apiProvider else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        try validateRoute(beforeConfig, profile: currentIsAPI ? original : nil, codex: codexExecutable)
+
+        // Codex may rotate the retained subscription login while an API is
+        // selected. Preserve it only for its verified owner, including on
+        // API-to-API switches. Never overwrite a different or mixed login.
+        var owner: AccountProfile?
+        if let beforeAuth, !ParsedCredential.isSignedOutPlaceholder(beforeAuth) {
+            guard beforeAuth.count <= ParsedCredential.maximumCredentialBytes,
+                  let parsed = try? ParsedCredential.decode(beforeAuth), !parsed.hasAPIKey,
+                  let identity = parsed.localIdentity,
+                  let match = registry.accounts.first(where: { !$0.isAPIProfile && identity.matches($0) }),
+                  currentIsAPI || original?.id == match.id,
+                  previous?.loginBinding.map({ $0.owner == match.id }) ?? true else {
+                throw AccountStoreError.activeCredentialMismatch
+            }
+            owner = match
+        } else if !currentIsAPI, original != nil {
             throw AccountStoreError.activeCredentialMismatch
         }
 
@@ -809,39 +964,28 @@ extension AccountStore {
         try fileManager.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fileManager.removeItem(at: scratch) }
 
-        if target.isAPIProfile {
-            let token: String
-            guard let rawKey = try optionalContents(apiKeyURL(for: target.id)) else { throw APIProfileError.invalidToken }
-            if target.isCustomAPI, let endpoint = target.apiEndpoint {
-                token = try Self.decoder.decode(CustomAPIKey.self, from: rawKey).checked(for: endpoint)
-            } else if target.apiProvider.flatMap(APIProviderPreset.init(rawValue:)) != nil,
-                      let key = String(data: rawKey, encoding: .utf8), CustomAPI.validToken(key) {
-                token = key
-            } else {
-                throw APIProfileError.invalidToken
+        let baseOriginal: Data?
+        if let previous, let beforeConfig {
+            baseOriginal = try previous.restoring(current: beforeConfig, scratch: scratch)
+            try validateRoute(baseOriginal, codex: codexExecutable)
+        } else {
+            baseOriginal = beforeConfig
+        }
+        func verifyInputsAndSaveLogin() throws {
+            guard try optionalContents(configURL) == beforeConfig,
+                  try optionalContents(authURL) == beforeAuth,
+                  try optionalContents(activationURL) == previousActivationBytes else { throw APIProfileError.configurationConflict }
+            if let owner, let beforeAuth {
+                let file = profileHome(id: owner.id).appending(path: "auth.json")
+                let saved = try optionalContents(file) ?? Data()
+                let selected = try selectCredential(profile: owner, live: beforeAuth, saved: saved)
+                if selected != saved { try secureAtomicWrite(selected, to: file) }
             }
-            let codex = try codexExecutable ?? findCodexConfigEditor()
+        }
 
-            let baseOriginal: Data?
-            let previousActivationBytes: Data?
-            if currentIsAPI {
-                guard let beforeConfig, fileManager.fileExists(atPath: activationURL.path) else {
-                    throw APIProfileError.missingActivation
-                }
-                let rawActivation = try readChecked(activationURL)
-                let currentActivation = try Self.decoder.decode(APIProfileConfig.self, from: rawActivation)
-                baseOriginal = try currentActivation.restoring(current: beforeConfig, scratch: scratch)
-                previousActivationBytes = rawActivation
-            } else {
-                if let original {
-                    guard let beforeAuth, try CredentialIdentity.decode(beforeAuth)?.matches(original) == true else {
-                        throw AccountStoreError.activeCredentialMismatch
-                    }
-                    try secureAtomicWrite(beforeAuth, to: profileHome(id: original.id).appending(path: "auth.json"))
-                }
-                baseOriginal = beforeConfig
-                previousActivationBytes = nil
-            }
+        if target.isAPIProfile {
+            let token = try token(for: target)
+            let codex = try codexExecutable ?? findCodexConfigEditor()
 
             let buildScratch = scratch.appendingPathComponent("build", isDirectory: true)
             try fileManager.createDirectory(at: buildScratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -852,6 +996,7 @@ extension AccountStore {
                 scratch: buildScratch,
                 codex: codex
             )
+            activation.loginBinding = .init(owner: owner?.id)
             // Re-discover per account on activation. Never pin the official profile or replace a custom catalog.
             if !target.isCustomAPI, !String(decoding: activation.activated, as: UTF8.self).contains("model_catalog_json") {
                 let catalog = activeHomeURL.appending(path: "miao-\(target.id.uuidString)-models.json")
@@ -865,8 +1010,7 @@ extension AccountStore {
                     if (try? readChecked(catalog)) != nil { activation = try activation.usingCatalog(catalog) }
                 }
             }
-            guard try optionalContents(configURL) == beforeConfig,
-                  try optionalContents(authURL) == beforeAuth else { throw APIProfileError.configurationConflict }
+            try verifyInputsAndSaveLogin()
             try writeJSON(activation, to: activationURL)
             do {
                 try secureAtomicWrite(activation.activated, to: configURL)
@@ -881,27 +1025,25 @@ extension AccountStore {
                 throw error
             }
         } else {
-            guard let beforeConfig, fileManager.fileExists(atPath: activationURL.path) else {
-                throw APIProfileError.missingActivation
+            guard let previousActivationBytes else { throw APIProfileError.missingActivation }
+            try verifyInputsAndSaveLogin()
+            guard let saved = try optionalContents(profileHome(id: target.id).appending(path: "auth.json")) else {
+                throw AccountStoreError.targetCredentialMissing
             }
-            let activation = try Self.decoder.decode(APIProfileConfig.self, from: readChecked(activationURL))
-            let restored = try activation.restoring(current: beforeConfig, scratch: scratch)
-            let credential = try readChecked(profileHome(id: target.id).appending(path: "auth.json"))
-            guard try CredentialIdentity.decode(credential)?.matches(target) == true else {
-                throw AccountStoreError.activeCredentialMismatch
-            }
-            guard try optionalContents(configURL) == beforeConfig,
-                  try optionalContents(authURL) == beforeAuth else { throw APIProfileError.configurationConflict }
-            try secureAtomicWrite(credential, to: authURL)
+            let credential = try selectCredential(profile: target, live: beforeAuth, saved: saved)
             do {
-                try restoreAPIFile(restored, at: configURL)
+                try restoreAPIFile(baseOriginal, at: configURL)
+                if beforeAuth != credential { try secureAtomicWrite(credential, to: authURL) }
+                try fileManager.removeItem(at: activationURL)
                 try commitActiveAccountID(target.id)
             } catch {
+                if !fileManager.fileExists(atPath: activationURL.path) {
+                    try secureAtomicWrite(previousActivationBytes, to: activationURL)
+                }
                 try restoreAPIFile(beforeConfig, at: configURL)
                 try restoreAPIFile(beforeAuth, at: authURL)
                 throw error
             }
-            try? fileManager.removeItem(at: activationURL)
         }
     }
 
@@ -929,6 +1071,7 @@ extension AccountStore {
             "/usr/local/bin/codex",
         ]
         guard let path = candidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else {
+            if let installed = try? CodexExecutableLocator().locate() { return installed }
             throw APIProfileError.missingCodex
         }
         return URL(fileURLWithPath: path)

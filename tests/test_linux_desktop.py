@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,24 +27,51 @@ class LinuxWindowTests(unittest.TestCase):
 
     def test_wayland_and_x11_logical_screen_sizes(self):
         with patch.object(linux, "app_browser", return_value="/usr/bin/chromium"), \
+                patch.object(app.secrets, "token_hex", return_value="0123456789abcdef"), \
                 patch.object(subprocess, "run") as probe, patch.object(subprocess, "Popen") as launch:
             launch.return_value.wait.side_effect = subprocess.TimeoutExpired("chromium", .25)
-            for env, area, expected in [
-                ({"WAYLAND_DISPLAY": "wayland-1"}, b"1440 960", ("488,800", "1160,800")),
-                ({"DISPLAY": ":0"}, b"980 680", ("488,656", "956,656")),
-                ({"DISPLAY": ":0"}, b"420 635", ("396,611", "396,611")),
-                ({"DISPLAY": ":0"}, b"invalid", (None, None)),
+            for env, area, sizes, positions in [
+                ({"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0"}, b"0 40 1440 960",
+                 ("512,820", "1160,800"), (None, None)),
+                ({"DISPLAY": ":0"}, b"-980 40 980 680", ("512,656", "956,656"), ("-746,52", "-968,52")),
+                ({"DISPLAY": ":0"}, b"0 0 420 635", ("396,611", "396,611"), ("12,12", "12,12")),
+                ({"DISPLAY": ":0"}, b"invalid", ("512,820", "1160,800"), (None, None)),
             ]:
                 with patch.dict(os.environ, env, clear=True):
                     probe.return_value.stdout = area
-                    for explorer, size in enumerate(expected):
+                    for explorer, size in enumerate(sizes):
                         app.open_dashboard_url(self.url, explorer=bool(explorer))
-                        command = ["/usr/bin/chromium", "--app=" + self.url]
-                        if size:
-                            command.append("--window-size=" + size)
+                        url = self.url if explorer else self.url + "&asterWindow=0123456789abcdef"
+                        command = ["/usr/bin/chromium", "--app=" + url, "--window-size=" + size]
+                        if positions[explorer]:
+                            command.append("--window-position=" + positions[explorer])
                         self.assertEqual(launch.call_args.args[0], command)
                         self.assertTrue(launch.call_args.kwargs["start_new_session"])
                         self.assertEqual(probe.call_args.args[0][-1], "--work-area")
+
+    def test_missing_gdk_keeps_compact_size(self):
+        with patch.object(linux, "app_browser", return_value="/usr/bin/chromium"), \
+                patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "probe")), \
+                patch.object(subprocess, "Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            app.open_dashboard_url(self.url)
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(launch.call_args.args[0][2:], ["--window-size=512,820"])
+
+    def test_x11_uses_pointer_monitor_and_wayland_leaves_placement_to_compositor(self):
+        repository, display = Mock(), Mock()
+        repository.Gdk.Display.get_default.return_value = display
+        display.get_default_seat.return_value.get_pointer.return_value.get_position.return_value = (None, -500, 0)
+        display.get_monitor_at_point.return_value.get_workarea.return_value = Mock(x=-1440, y=24, width=1440, height=876)
+        display.get_primary_monitor.return_value.get_workarea.return_value = Mock(x=0, y=0, width=1920, height=1040)
+        with patch.dict(sys.modules, {"gi": Mock(), "gi.repository": repository}), patch("builtins.print") as out:
+            linux._print_work_area()
+            display.get_default_seat.assert_not_called()
+            out.assert_called_once_with(0, 0, 1920, 1040)
+            with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
+                linux._print_work_area()
+            display.get_monitor_at_point.assert_called_once_with(-500, 0)
+            out.assert_called_with(-1440, 24, 1440, 876)
 
     def test_default_browser_and_launcher_fallback(self):
         paths = {k: os.path.abspath(k) for k in ["google-chrome", "xdg-open"]}

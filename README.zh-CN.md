@@ -2,7 +2,7 @@
   <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster 2.0</h1>
+<h1 align="center">Aster 2.0.1</h1>
 
 <p align="center"><strong>在本机查看 AI 编程用量、估算 API 费用，管理 Codex 账号和剩余额度。</strong></p>
 
@@ -29,11 +29,13 @@
 
 **打开看板无需登录。** Aster 汇总这台电脑上已有的 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 记录，也支持导入 xAI 账单 CSV。选择图表中的高峰时段，再按模型、会话或账号查看明细。筛选历史记录不会切换当前账号。
 
-Windows 和 Linux 的新主页会随窗口宽度调整。小窗适合随时查看剩余额度，拉宽后可同时查看用量趋势、当前账号和各平台占比。macOS 保留原生菜单栏小窗。
+Windows 和 Linux 在支持独立窗口的浏览器中优先以小窗打开，方便快速查看剩余额度。拉宽窗口后，用量趋势、当前账号和各平台占比并排显示，内容随窗口放大，减少大屏留白。macOS 保留原生菜单栏小窗。
 
 ## 切换前先看剩余额度
 
 打开账号列表，核对账号名旁的套餐、5 小时和每周剩余额度。Aster 分别刷新各订阅，保留上次成功读取的时间。过了重置时间的数值会隐藏。自定义 API 需要填写服务地址和密钥，不参与订阅额度查询。
+
+如果 Codex 拒绝某个账号的登录凭据，Aster 会隐藏该账号的旧额度并提示「需重新登录」。其他账号仍会刷新。遇到网络超时，Aster 会自动重试。
 
 <p align="center">
   <img src="docs/images/v2/compact.zh-CN.jpg" width="47%" alt="小窗中的用量与额度">
@@ -43,7 +45,7 @@ Windows 和 Linux 的新主页会随窗口宽度调整。小窗适合随时查�
 
 <a id="install"></a>
 
-## 下载 Aster 2.0
+## 下载 Aster 2.0.1
 
 | 系统 | 下载最新正式版 | 完整解压后运行 |
 | --- | --- | --- |

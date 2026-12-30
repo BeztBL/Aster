@@ -187,6 +187,10 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
         guard changeHandler != nil, !isBusy, let uuid = UUID(uuidString: id),
               uuid != model.activeAccountID,
               let account = model.accounts.first(where: { $0.id == uuid }) else { return }
+        if model.reauthenticationRequiredIDs.contains(uuid) {
+            manage()
+            return
+        }
         switchPanel?.close()
         let request = SwitchReview(model: model, target: account)
         review = request
@@ -228,15 +232,17 @@ public final class AsterAccounts: NSObject, NSWindowDelegate, UNUserNotification
         let identifiers = model.accounts.compactMap { $0.isAPIProfile ? nil : $0.accountID?.lowercased() }
         let counts = Dictionary(grouping: identifiers, by: { $0 }).mapValues(\.count)
         let rows: [[String: Any]] = model.accounts.map { profile in
-            let usage = model.usageStates[profile.id]?.displayedUsage
+            let needsLogin = model.reauthenticationRequiredIDs.contains(profile.id)
+            let usage = needsLogin ? nil : model.usageStates[profile.id]?.displayedUsage
             let plan = model.subscriptionStates[profile.id]?.displayedSubscription?.planType
             let account = profile.isAPIProfile ? nil : profile.accountID?.lowercased()
             var row: [String: Any] = [
                 "id": profile.id.uuidString,
                 "fetchedAt": Self.epoch(model.usageFetchedAt[profile.id]),
                 "refreshing": model.refreshingQuotaIDs.contains(profile.id),
-                "failed": model.usageStates[profile.id]?.refreshError != nil,
-                "stale": model.quotaIsStale(profile.id, at: now),
+                "needsLogin": needsLogin,
+                "failed": needsLogin || model.usageStates[profile.id]?.refreshError != nil,
+                "stale": needsLogin || model.quotaIsStale(profile.id, at: now),
                 "label": labels[profile.id] ?? "Codex",
                 "kind": profile.isAPIProfile ? "api" : "account",
                 "plan": profile.isAPIProfile ? "API" : AccountLabels.plan(plan),

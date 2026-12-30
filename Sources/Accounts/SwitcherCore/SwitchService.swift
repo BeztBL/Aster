@@ -30,7 +30,6 @@ public struct SwitchService: SwitchServicing {
 
     public func switchAccount(to targetID: UUID, progress: SwitchProgress? = nil) async throws {
         let target: AccountProfile
-        let originalActiveID: UUID?
         let originalProfile: AccountProfile?
         do {
             target = try await store.profile(id: targetID)
@@ -40,7 +39,6 @@ public struct SwitchService: SwitchServicing {
 
         do {
             let registry = try await store.loadRegistry()
-            originalActiveID = registry.activeAccountID
             if let activeID = registry.activeAccountID {
                 guard let profile = registry.accounts.first(where: { $0.id == activeID }) else {
                     throw AccountStoreError.activeProfileMissing
@@ -56,6 +54,13 @@ public struct SwitchService: SwitchServicing {
             throw OperationError.stage(.saveCurrentCredential, error)
         }
 
+        #if os(macOS)
+        if !target.isAPIProfile, originalProfile?.isAPIProfile != true, let store = store as? AccountStore {
+            do { try await store.validateSubscriptionRoute() }
+            catch { throw OperationError.stage(.activateTargetCredential, error) }
+        }
+        #endif
+
         await progress?(.closeDesktop)
         do {
             try await desktop.closeDesktop()
@@ -70,6 +75,27 @@ public struct SwitchService: SwitchServicing {
         }
         #endif
 
+        do {
+            try await switchSubscription(to: target, originalProfile: originalProfile, progress: progress)
+        } catch {
+            // On validation/commit failure the original login is still in place
+            // or has been restored. Do not leave a closed desktop behind.
+            if let failure = error as? OperationError, failure.messageKey != "restore_failed" {
+                await progress?(.reopenDesktop)
+                do { try await desktop.reopenDesktop() }
+                catch { throw OperationError.stage(.reopenDesktop, error) }
+            }
+            throw error
+        }
+        await progress?(.reopenDesktop)
+        do { try await desktop.reopenDesktop() }
+        catch { throw OperationError.stage(.reopenDesktop, error) }
+    }
+
+    private func switchSubscription(to target: AccountProfile, originalProfile: AccountProfile?,
+                                    progress: SwitchProgress?) async throws {
+        let targetID = target.id
+        let originalActiveID = originalProfile?.id
         await progress?(.saveCurrentCredential)
         do {
             if let originalProfile {
@@ -87,6 +113,10 @@ public struct SwitchService: SwitchServicing {
 
         await progress?(.activateTargetCredential)
         do {
+            #if os(macOS)
+            // Codex can flush configuration edits while it is shutting down.
+            if let store = store as? AccountStore { try await store.validateSubscriptionRoute() }
+            #endif
             try await store.activateTargetCredential(id: targetID)
         } catch {
             throw OperationError.stage(.activateTargetCredential, error)
@@ -117,13 +147,6 @@ public struct SwitchService: SwitchServicing {
                 failedStage: .commitActiveAccountID,
                 originalError: error
             )
-        }
-
-        await progress?(.reopenDesktop)
-        do {
-            try await desktop.reopenDesktop()
-        } catch {
-            throw OperationError.stage(.reopenDesktop, error)
         }
     }
 

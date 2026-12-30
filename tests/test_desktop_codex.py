@@ -1,4 +1,5 @@
 """Exercise CLI boundaries and protected loopback routes with synthetic data."""
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -57,6 +59,42 @@ class AccountServiceTests(unittest.TestCase):
         with patch.dict(os.environ, CODEX_CLI_PATH="", PATH=os.pathsep.join(
                 (str(self.home.parent / "locked"), str(folder)))):
             self.assertEqual(codex.codex_executable(), str(exe))
+
+    @unittest.skipUnless(os.name == "posix", "Linux npm symlinks")
+    def test_linux_npm_without_node_on_desktop_path(self):
+        root = self.home.parent
+        npm = root / "npm prefix/lib/node_modules/@openai"
+        package = npm / "codex"
+        shim = package / "bin/codex.js"
+        shim.parent.mkdir(parents=True)
+        shim.write_text("#!/usr/bin/env node\n")
+        shim.chmod(0o700)
+        launcher = root / ".local/bin/codex"
+        launcher.parent.mkdir(parents=True)
+        launcher.symlink_to(shim)
+        with patch.dict(os.environ, HOME=str(root), PATH=str(root / "empty"), CODEX_CLI_PATH=""), \
+             patch.object(sys, "platform", "linux"):
+            for machine, cpu, base, subfolder in (
+                    ("x86_64", "x64", npm, "bin"),
+                    ("aarch64", "arm64", package / "node_modules/@openai", "codex")):
+                with self.subTest(machine=machine), \
+                     patch.object(os, "uname", return_value=SimpleNamespace(machine=machine)):
+                    native = (base / ("codex-linux-" + cpu) / "vendor" /
+                              (machine + "-unknown-linux-musl") / subfolder / "codex")
+                    native.parent.mkdir(parents=True)
+                    native.write_bytes(b"#!/bin/sh\n")
+                    native.chmod(0o700)
+                    manifest = package / "package.json"
+                    manifest.write_text('{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}')
+                    self.assertEqual(codex.codex_executable(), str(launcher))
+                    native.write_bytes(b"\x7fELF")
+                    self.assertEqual(codex.codex_executable(), str(native.resolve()))
+                    with patch.dict(os.environ, CODEX_CLI_PATH=str(launcher)):
+                        self.assertEqual(codex.codex_executable(), str(native.resolve()))
+                    with patch.object(codex.shutil, "which", return_value="/usr/bin/node"):
+                        self.assertEqual(codex.codex_executable(), str(launcher))
+                    manifest.write_text('{"name":"custom","bin":{"codex":"bin/codex.js"}}')
+                    self.assertEqual(codex.codex_executable(), str(launcher))
 
     def test_isolated_login_and_quota(self):
         popen = subprocess.Popen
@@ -154,6 +192,174 @@ class AccountServiceTests(unittest.TestCase):
                 return rows
             time.sleep(0.01)
         self.fail("quota job did not finish")
+
+    @staticmethod
+    def _cli(script):
+        popen = subprocess.Popen
+        def fake(command, **kwargs):
+            return popen([sys.executable, "-c", script, *command[1:]], **kwargs)
+        return patch.object(subprocess, "Popen", side_effect=fake)
+
+    def test_cli_errors_are_classified_without_echoing_the_payload(self):
+        denied = [
+            {"code": 401}, {"data": {"statusCode": 401}}, {"data": {"error": "invalid_grant"}},
+            {"data": {"codexErrorInfo": {"httpStatusCode": 401}}},
+            {"data": {"codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}}},
+            {"data": {"http_status": 401}}, {"data": {"status_code": 401}},
+            "unexpected status 401 Unauthorized: synthetic-secret", "HTTP 401", "token_invalidated",
+            "Your access token has been invalidated", "refresh_token_revoked", "refresh_token_reused",
+            "Your refresh token has already been used", "Please sign in again", "not logged in",
+        ]
+        temporary = [
+            {"code": -32603}, {"data": {"statusCode": 429}}, "HTTP 403", "HTTP 500",
+            "HTTP 407 Proxy Authentication Required", "request timed out after 401 ms", "HTTP 4012",
+            "HTTP 407 Authentication Required", {"data": {"statusCode": 407}, "message": "Unauthorized"},
+            "Proxy error: Unauthorized", "Connection invalidated",
+            "network error refreshing token", None,
+        ]
+        for errors, code in ((denied, "login_required"), (temporary, "quota_unavailable")):
+            for error in errors:
+                if isinstance(error, str):
+                    error = {"message": error}
+                line = json.dumps({"id": 2, "error": error}).encode() + b"\n"
+                stream = io.BytesIO(b'{"id":1,"error":{"code":401}}\n' + line)
+                with self.subTest(error=error):
+                    with self.assertRaises(AccountError) as raised:
+                        codex._result(SimpleNamespace(stdout=stream), 2)
+                    self.assertEqual(str(raised.exception), code)
+
+    def test_manual_failure_preserves_rotation_and_cached_quota(self):
+        self.home.mkdir()
+        live = self.home / "auth.json"
+        live.write_bytes(LOGIN)
+        ident = self.service.handle(dict(action="capture"))["accounts"][0]["id"]
+        self.service.store.update_quota(ident, dict(primary=dict(windowDurationMins=300, usedPercent=30)))
+        script = FAKE_CLI.replace("result=dict(rateLimitsByLimitId=dict(codex=limits))",
+                                  "error=dict(code=-32603, message='HTTP 503 synthetic-secret')")
+        with patch.object(codex, "codex_executable", return_value="mock"), self._cli(script) as process:
+            state = self.service.handle(dict(action="refresh"))
+            self.assertEqual(state["refreshFailed"], 1)
+            row, = state["accounts"]
+            self.assertEqual(row["quotaError"], "quota_unavailable")
+            self.assertFalse(row["needsLogin"] or row["refreshing"])
+            self.assertTrue(row["failed"] and row["stale"])
+            self.assertEqual(row["five"], 70)
+            self.assertNotIn("synthetic", json.dumps(state))
+            self.assertEqual(self._poll(), [row])
+            self.assertEqual(process.call_count, 1)
+        updated = LOGIN.replace(b"synthetic-access", b"synthetic-refreshed")
+        self.assertEqual(live.read_bytes(), updated)
+        self.assertEqual(self.service.store.profile_state(ident), (updated, updated))
+
+    def test_rejected_login_blocks_retries_and_switch_until_replaced(self):
+        ident = self.service.store.import_login(LOGIN)["importedID"]
+        token = self.service.handle(dict(action="review", id=ident))["review"]["confirmation"]
+        script = FAKE_CLI.replace("result=dict(rateLimitsByLimitId=dict(codex=limits))",
+                                  "error=dict(code=-32603, message='401 Unauthorized synthetic-secret')")
+        with patch.object(codex, "codex_executable", return_value="mock"), self._cli(script) as process:
+            state = self.service.handle(dict(action="refresh"))
+            self.assertEqual(state["refreshFailed"], 1)
+            self.assertNotIn("synthetic", json.dumps(state))
+            row, = state["accounts"]
+            self.assertEqual(row["quotaError"], "login_required")
+            self.assertTrue(row["stale"] and row["failed"] and row["needsLogin"])
+            self.assertFalse(row["refreshing"])
+            with self.assertRaisesRegex(AccountError, "login_required"):
+                self.service.handle(dict(action="switch", id=ident, confirmation=token))
+            with self.assertRaisesRegex(AccountError, "login_required"):
+                self.service.handle(dict(action="review", id=ident))
+            path = self.service.store.files / ident / "auth.json"
+            path.write_bytes(path.read_bytes() + b"\n")
+            self.service.next_read.clear()
+            self.assertEqual(self._poll("all"), [row])
+            self.assertEqual(self.service.handle(dict(action="refresh")), state)
+            self.assertEqual(process.call_count, 1)
+        self.assertFalse(self.home.exists())
+        self.service.store.import_login(LOGIN.replace(b"demo-account", b"second"))
+        with patch.object(codex, "codex_executable", return_value="mock"), self._cli(FAKE_CLI) as process:
+            partial = self.service.handle(dict(action="refresh"))
+            self.assertEqual(partial["refreshFailed"], 1)
+            self.assertFalse(partial["accounts"][1]["failed"])
+            self.assertEqual(process.call_count, 1)
+            path.write_bytes(LOGIN.replace(b"synthetic-access", b"corrected"))
+            self.assertIsNone(self.service.handle(dict(action="list"))["accounts"][0]["quotaError"])
+            self.assertTrue(self._poll("all")[0]["refreshing"])
+            self.assertEqual(self._settled()[0]["five"], 75)
+            self.assertEqual(process.call_count, 2)
+
+    def test_targeted_login_checks_identity_and_does_not_activate(self):
+        self.home.mkdir()
+        live = self.home / "auth.json"
+        live.write_bytes(LOGIN)
+        ident = self.service.handle(dict(action="capture"))["accounts"][0]["id"]
+        saved = self.service.store.files / ident / "auth.json"
+        with patch.object(codex, "codex_executable", return_value="mock"):
+            with patch.object(codex, "_quota", side_effect=AccountError("login_required")):
+                self.assertTrue(self.service.handle(dict(action="refresh"))["accounts"][0]["needsLogin"])
+            for script, outcome in ((FAKE_CLI.replace("demo-account", "another"), "failed"),
+                                    (FAKE_CLI.replace("synthetic-access", "new-login"), "complete")):
+                with self._cli(script):
+                    result = self.service.handle(dict(action="login", id=ident))
+                    if result["login"] == "pending":
+                        self.service.login[0].wait(timeout=5)
+                        result = self.service.handle(dict(action="loginStatus"))
+                self.assertEqual(result["login"], outcome)
+                row, = result["accounts"]
+                self.assertEqual(row["id"], ident)
+                self.assertEqual(live.read_bytes(), LOGIN)
+                if outcome == "failed":
+                    self.assertTrue(row["needsLogin"])
+                    self.assertEqual(saved.read_bytes(), LOGIN)
+                else:
+                    self.assertTrue(row["needsActivation"])
+                    self.assertFalse(row["needsLogin"] or row["active"])
+                    self.assertIn(b"new-login", saved.read_bytes())
+            token = self.service.handle(dict(action="review", id=ident))["review"]["confirmation"]
+            current = self.service.handle(dict(action="switch", id=ident, confirmation=token))["accounts"][0]
+            self.assertTrue(current["active"])
+            self.assertFalse(current.get("needsActivation"))
+            self.assertEqual(live.read_bytes(), saved.read_bytes())
+
+    def test_late_failure_or_rotation_cannot_replace_a_live_login(self):
+        self.home.mkdir()
+        live = self.home / "auth.json"
+        live.write_bytes(LOGIN)
+        ident = self.service.handle(dict(action="capture"))["accounts"][0]["id"]
+        limits = dict(primary=dict(windowDurationMins=300, usedPercent=10))
+        def late(_, auth, proxy):
+            # Another client replaces the credential while the CLI is running.
+            live.write_bytes(auth.replace(b"synthetic-", b"synthetic-new-"))
+            if auth == LOGIN:
+                raise AccountError("login_required")
+            return limits, auth.replace(b"synthetic-access", b"late-rotation")
+        with patch.object(codex, "codex_executable", return_value="mock"), \
+             patch.object(codex, "_quota", side_effect=late):
+            for _ in range(2):
+                self.assertTrue(self._poll()[0]["refreshing"])
+                row, = self._settled()
+                self.assertFalse(row["failed"] or row["needsLogin"])
+                self.assertNotIn("five", row)
+                self.assertNotIn(ident, self.service.next_read)
+        self.assertEqual(live.read_bytes(), LOGIN.replace(b"synthetic-", b"synthetic-new-new-"))
+        self.assertEqual(self.service.store.profile_state(ident)[1], LOGIN)
+
+    def test_changed_live_login_clears_block_and_repairs_the_saved_copy(self):
+        self.home.mkdir()
+        live = self.home / "auth.json"
+        live.write_bytes(LOGIN)
+        ident = self.service.handle(dict(action="capture"))["accounts"][0]["id"]
+        replacement = LOGIN.replace(b"synthetic-access", b"another-login")
+        limits = dict(primary=dict(windowDurationMins=300, usedPercent=10))
+        with patch.object(codex, "codex_executable", return_value="mock"), \
+             patch.object(codex, "_quota", side_effect=[AccountError("login_required"), (limits, replacement)]):
+            self._poll()
+            self.assertTrue(self._settled()[0]["needsLogin"])
+            self.assertTrue(self.service.handle(dict(action="capture"))["accounts"][0]["needsLogin"])
+            live.write_bytes(replacement)
+            self.assertFalse(self.service.handle(dict(action="list"))["accounts"][0]["failed"])
+            self.assertTrue(self._poll()[0]["refreshing"])
+            self.assertEqual(self._settled()[0]["five"], 90)
+        self.assertEqual(self.service.store.profile_state(ident), (replacement, replacement))
 
     def test_visible_account_then_all_dedup_and_stale_failure(self):
         self.home.mkdir()
@@ -316,7 +522,16 @@ class AccountServiceTests(unittest.TestCase):
         with patch.dict(os.environ, CODEX_CLI_PATH='relative/program'):
             with self.assertRaisesRegex(AccountError, 'cli_missing'):
                 self.service.handle(dict(action='login'))
+            self.service.store.import_login(LOGIN)
+            with self.assertRaisesRegex(AccountError, 'cli_missing'):
+                self.service.handle(dict(action='refresh'))
+            row, = self.service.handle(dict(action="list"))["accounts"]
+            self.assertEqual(row["quotaError"], "cli_missing")
+            self.assertTrue(row["failed"] and not row["needsLogin"])
+            with self.assertRaisesRegex(AccountError, 'missing'):
+                self.service.handle(dict(action="login", id="missing"))
             for request in (None, {'action': 'login', 'executable': 'untrusted'}, {'action': 'run'},
+                            {'action':'login','id':None}, {'action':'loginStatus','id':'bad'},
                             {'action':'pollQuota','scope':'active','opened':'yes'},
                             {'action':'pollQuota','scope':'unsupported'}, {'action':'pollQuota'}):
                 with self.assertRaisesRegex(AccountError, 'invalid_request'):
@@ -357,6 +572,13 @@ class AccountServiceTests(unittest.TestCase):
                 self.assertEqual(post(dict(action='details', id=pid))['details']['baseURL'], data['baseURL'])
                 post(dict(action='switch', id=pid, confirmation='wrong'), 400)
                 self.assertFalse(self.home.exists())
+                ident = server.accounts.store.import_login(LOGIN)["importedID"]
+                with patch.object(codex, "codex_executable", return_value="mock"), \
+                     patch.object(codex, "_quota", side_effect=AccountError("login_required")):
+                    state = post(dict(action="refresh"))
+                    self.assertTrue(state["accounts"][1]["needsLogin"])
+                    self.assertNotIn("synthetic", json.dumps(state))
+                    self.assertEqual(post(dict(action="review", id=ident), 400), b"login_required")
                 with patch.object(server.accounts, 'handle', side_effect=ValueError('example-private-key')):
                     self.assertEqual(post({}, 500), b'storage')
             finally:

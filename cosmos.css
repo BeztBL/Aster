@@ -653,7 +653,11 @@ html.desktop.compact body {
   html.desktop.compact body.ready {
     display:grid;grid-template-columns:minmax(0,1.82fr) minmax(310px,1fr);
     grid-template-rows:auto auto auto 1fr;align-content:start;
-    column-gap:20px;padding:0 clamp(22px,3.2vw,52px) 30px;max-width:1450px;
+    column-gap:calc(20px * var(--desk-scale,1));padding:0 3.2% 30px;
+    max-width:calc(1600px * var(--desk-scale,1));
+  }
+  html.desktop.compact body.ready > :is(.top,.notice,.desk-usage,#asterIdentity,.desk-details) {
+    zoom:var(--desk-scale,1);
   }
   .desktop.compact .top {grid-column:1/-1;padding-inline:3px;grid-row:1;padding-block:26px 22px}
   .desktop.compact .notice {grid-column:1/-1;grid-row:2;margin-inline:3px}

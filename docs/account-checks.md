@@ -54,6 +54,10 @@ Use sample subscriptions with `prolite` and `plus`, then time out one plan looku
 
 Insert `notify` after Aster’s marker and convert the sample file to Windows line endings. The switch should preserve the setting. Changing the managed endpoint, key or model instead should stop the switch and preserve the files. [Configuration tests](../tests/test_desktop_accounts.py) · [Windows restart tests](../tests/test_windows_restart.py)
 
+## 8. Can a single subscription recover from a revoked sign-in?
+
+Return `401 token_invalidated` for one test account and valid quota data for another. Check that the rejected row hides old percentages and shows **Sign in again**. Repeated checks should skip the revoked login while the other timestamp advances. Signing in as a different account must leave the original profile intact. Signing in as the same account should restore updates while preserving its note, position and the active selection. Simulate a network timeout separately to check automatic retries. [Mac checks](../tests/macos/QuotaRefresh.swift) · [Windows and Linux checks](../tests/test_desktop_codex.py)
+
 ## Run the checks locally
 
 Run these commands from the repository root. The desktop and dashboard tests need Node.js, Playwright and Chromium. Set `CHROME_PATH` to use an existing browser. See [Contributing](../CONTRIBUTING.md#aster-account-changes) for the native macOS checks.

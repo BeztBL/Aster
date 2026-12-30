@@ -2,7 +2,7 @@ import SwiftUI
 import SwitcherCore
 
 enum AccountForm: Equatable {
-    case add, edit(UUID), api(UUID), remove(UUID)
+    case add, renew(UUID), edit(UUID), api(UUID), remove(UUID)
 }
 
 /// The web dashboard only requests an account action. All form state, including
@@ -30,6 +30,36 @@ struct ManageAccountsView: View {
                 } else {
                     title(model.text("add_account"))
                     addOptions
+                }
+            case let .renew(id):
+                title(model.copy("重新登录", "Sign in again", "Accedi di nuovo"))
+                if let account = model.accounts.first(where: { $0.id == id }) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        heading("person.crop.circle.badge.checkmark", color: AsterStyle.blue,
+                                name: model.profileLabel(account),
+                                hint: model.isAddingAccount ? loginHint : model.copy(
+                                    "请在浏览器中登录这个账号。验证成功后将恢复额度刷新，当前账号保持不变。",
+                                    "Sign in to this account in your browser to resume quota updates. Your current account stays selected.",
+                                    "Accedi a questo account nel browser per aggiornare la quota. L’account attivo rimane invariato."))
+                        HStack {
+                            Spacer()
+                            if model.isAddingAccount {
+                                ProgressView().controlSize(.small)
+                                Button(model.text("cancel"), action: model.cancelAddingAccount)
+                                    .buttonStyle(AsterButton(.secondary))
+                            } else {
+                                Button(model.copy("打开登录页", "Open sign-in page", "Apri accesso")) {
+                                    model.addAccount(replacing: id)
+                                }
+                                .buttonStyle(AsterButton(.primary))
+                                .disabled(model.isMutating || !model.reauthenticationRequiredIDs.contains(id))
+                            }
+                        }
+                    }
+                    .padding(18).asterGlass()
+                    .onChange(of: model.reauthenticationRequiredIDs.contains(id)) { _, required in
+                        if !required { onDone() }
+                    }
                 }
             case let .api(id):
                 title(model.copy("编辑 API", "Edit API", "Modifica API"))

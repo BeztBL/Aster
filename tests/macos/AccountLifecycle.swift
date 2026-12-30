@@ -90,7 +90,7 @@ private struct AccountLifecycle {
                 try check(failure.stage == .verifyTargetIdentity, "Unexpected failure stage")
             }
             try check(stages == [.closeDesktop, .saveCurrentCredential, .activateTargetCredential,
-                                 .verifyTargetIdentity, .restorePreviousCredential],
+                                 .verifyTargetIdentity, .restorePreviousCredential, .reopenDesktop],
                       "Missing restoration or premature success during rollback")
             try await verify(second)
             try identity("first").write(to: target)

@@ -16,6 +16,89 @@ private struct NoSwitch: SwitchServicing {
     }
 }
 
+private func fixture(_ name: String, _ state: String, refreshed: String = "2024-01-01T00:00:00Z") -> Data {
+    Data("""
+        {"last_refresh":"\(refreshed)","tokens":{"account_id":"fixture-\(name)",
+         "access_token":"\(state)","refresh_token":"\(name)-\(state)"}}
+        """.utf8)
+}
+
+private actor LoginClient: AccountClient, SubscriptionClient {
+    private var calls: [String: Int] = [:]
+    private var browserAccount = "wrong"
+    private let usage: WeeklyUsage
+
+    init(_ usage: WeeklyUsage) { self.usage = usage }
+    func count(_ name: String) -> Int { calls[name] ?? 0 }
+    func signIn(as name: String) { browserAccount = name }
+
+    private func token(_ data: Data) throws -> String {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = json["tokens"] as? [String: String], let state = tokens["access_token"] else {
+            throw CheckFailure(message: "Expected a synthetic credential")
+        }
+        return state
+    }
+
+    func readIdentity(profileHome: URL) async throws -> AccountIdentity {
+        try await CredentialIdentity().readIdentity(profileHome: profileHome)
+    }
+
+    func login(profileHome: URL) async throws -> AccountIdentity {
+        try fixture(browserAccount, "replaced").write(to: profileHome.appending(path: "auth.json"))
+        return try await readIdentity(profileHome: profileHome)
+    }
+
+    func readWeeklyUsage(profileHome: URL) async throws -> WeeklyUsage {
+        let state = try token(Data(contentsOf: profileHome.appending(path: "auth.json")))
+        calls["quota-" + state, default: 0] += 1
+        switch state {
+        case "revoked":
+            throw CodexClientError.remoteError(code: -32603, message: "401 Unauthorized: token_invalidated [sensitive]")
+        case "expired", "active401", "renewalDenied", "unchanged":
+            throw CodexClientError.remoteError(code: 401, message: "Auth required")
+        case "timeout":
+            throw CodexClientError.timeout
+        case "disconnect":
+            throw CodexClientError.connectionClosedWithDetails("Connection invalidated")
+        default:
+            return usage
+        }
+    }
+
+    func refreshIdentity(profileHome: URL) async throws -> AccountIdentity {
+        let file = profileHome.appending(path: "auth.json")
+        let state = try token(Data(contentsOf: file))
+        calls["renew-" + state, default: 0] += 1
+        switch state {
+        case "expired":
+            try fixture("second", "renewed").write(to: file)
+        case "renewalDenied":
+            throw CodexClientError.remoteError(code: -32603, message: "Session revoked. Sign in again.")
+        case "unchanged": break
+        default: throw CheckFailure(message: "Unexpected renewal")
+        }
+        return try await readIdentity(profileHome: profileHome)
+    }
+
+    func readSubscription(credential: Data, expectedAccountID: String?,
+                          expectedEmail: String?) async throws -> LiveSubscription {
+        let state = try token(credential)
+        calls["billing-" + state, default: 0] += 1
+        if state == "timeout" { throw LiveSubscriptionError.serverUnavailable }
+        if ["expired", "billingOnly", "revoked", "active401", "renewalDenied", "unchanged"].contains(state) {
+            throw LiveSubscriptionError.unauthenticated
+        }
+        return LiveSubscription(activeUntil: Date().addingTimeInterval(86400), planType: "plus",
+                                isActive: true, willRenew: true, isDelinquent: false, fetchedAt: Date())
+    }
+
+    func consumeResetCredit(profileHome: URL, creditID: String,
+                            idempotencyKey: String) async throws -> ResetCreditOutcome {
+        fatalError("Login recovery must not consume credits")
+    }
+}
+
 private actor QuotaClient: AccountClient, SubscriptionClient {
     private(set) var reads: [UUID] = []
     private(set) var sideEffects: [String] = []
@@ -235,5 +318,133 @@ private struct QuotaRefresh {
         await controller.waitForWeeklyUsageRefresh()
         try check(controller.activeAccountID == nil, "Completed quota read restored a stale selection")
         print("PASS  A slow background quota read cannot hide a sign-out")
+
+        try await exerciseLoginRecovery(store: AccountStore(baseURL: base, activeHomeURL: home),
+                                        active: active, usage: fresh, first: first, second: second, third: third)
+    }
+
+    @MainActor private static func exerciseLoginRecovery(store: AccountStore, active: URL,
+                                                          usage: WeeklyUsage, first: UUID, second: UUID,
+                                                          third: UUID) async throws {
+        let savedFirst = await store.profileHome(id: first).appending(path: "auth.json")
+        let savedSecond = await store.profileHome(id: second).appending(path: "auth.json")
+        let savedThird = await store.profileHome(id: third).appending(path: "auth.json")
+        let desktop = fixture("first", "live")
+        try desktop.write(to: active)
+        try fixture("second", "healthy").write(to: savedSecond)
+        try fixture("third", "billingOnly").write(to: savedThird)
+        try await store.saveSettings(AppSettings(language: .english, autoResetEnabled: false))
+        _ = try await store.setAccountNote(id: second, note: "Keep this label")
+        let client = LoginClient(usage)
+        let controller = AccountController(store: store, codex: client, switchService: NoSwitch(), subscriptionClient: client)
+        await controller.start()
+        func poll() async {
+            controller.refreshWeeklyUsage()
+            await controller.waitForWeeklyUsageRefresh()
+        }
+        func signIn(_ account: String) async throws {
+            await client.signIn(as: account)
+            controller.addAccount(replacing: second)
+            for _ in 0..<300 {
+                if !controller.isAddingAccount { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try check(!controller.isAddingAccount, "Synthetic browser sign-in did not finish")
+            await controller.waitForWeeklyUsageRefresh()
+        }
+        await poll()
+        let sample = controller.usageFetchedAt[second]
+        let subscription = controller.subscriptionStates[second]?.displayedSubscription
+        try check(sample != nil && subscription != nil, "Missing baseline data for rejected login")
+        let denied = fixture("second", "revoked")
+        try denied.write(to: savedSecond)
+        await poll()
+        await poll()
+        controller.refreshQuotas(all: true, minimumAge: 0)
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.reauthenticationRequiredIDs == [second], "Failed to isolate the revoked login")
+        try check(await client.count("quota-revoked") == 1, "Repeated RPC with a revoked login")
+        try check(await client.count("billing-revoked") == 0, "Sent a known invalid login to billing")
+        try check(await client.count("renew-revoked") == 0, "Forced renewal of a revoked login")
+        try check(await client.count("billing-billingOnly") == 1, "Repeated a rejected subscription request")
+        try check(await client.count("renew-billingOnly") == 0, "Forced renewal of a usable quota account")
+        try check(controller.usageStates[third] == .loaded(usage) && controller.activeRemainingPercent != nil,
+                  "One 401 suppressed another profile")
+        try check(controller.usageFetchedAt[second] == sample && controller.usageStates[second]?.displayedUsage == usage &&
+                  controller.subscriptionStates[second]?.displayedSubscription == subscription &&
+                  controller.subscriptionStates[second]?.refreshError != nil &&
+                  controller.usageStates[second]?.refreshError == controller.text("sign_in_again"),
+                  "Revocation lost the last success, exposed sensitive details or displayed stale data as fresh")
+        await controller.switchAccount(to: second)
+        try check(controller.visibleError?.messageKey == "sign_in_again", "Revoked switch was not blocked")
+        print("PASS  Revoked RPC and billing-only 401 are isolated, suppressed and retain last-good samples")
+
+        let profiles = controller.accounts
+        try await signIn("different")
+        try check(controller.visibleError?.messageKey == "login_mismatch", "Accepted the wrong browser account")
+        try check(try Data(contentsOf: savedSecond) == denied && controller.accounts == profiles, "Wrong login altered a profile")
+        try await signIn("second")
+        try check(controller.visibleError == nil && controller.accounts == profiles && controller.activeAccountID == first,
+                  "Recovery changed identity, note, profile order or active account")
+        try check(try Data(contentsOf: active) == desktop && Data(contentsOf: savedSecond) == fixture("second", "replaced"),
+                  "Recovery wrote outside the selected saved profile")
+        try check(controller.reauthenticationRequiredIDs.isEmpty && controller.usageStates[second] == .loaded(usage),
+                  "Recovery did not immediately resume quota reads")
+        print("PASS  Browser re-login checks identity, preserves labels and never changes the active login")
+
+        try fixture("second", "expired").write(to: savedSecond)
+        await poll()
+        try check(await client.count("renew-expired") == 1, "Expired saved login did not get a single bounded renewal")
+        try check(await client.count("billing-renewed") == 1, "No attempt with rotated credentials")
+        try check(controller.reauthenticationRequiredIDs.isEmpty && controller.usageStates[second] == .loaded(usage),
+                  "Successful renewal did not restore quota")
+        try fixture("second", "unchanged").write(to: savedSecond)
+        await poll()
+        await poll()
+        try check(await client.count("billing-unchanged") == 1, "Retried a 401 with unchanged credentials")
+        try check(await client.count("renew-unchanged") == 1, "Reused a refresh token")
+        try fixture("second", "renewalDenied").write(to: savedSecond)
+        await poll()
+        await poll()
+        try check(await client.count("renew-renewalDenied") == 1, "Repeated a rejected renewal")
+        try check(controller.reauthenticationRequiredIDs == [second], "Did not detect a revoked refresh token")
+        print("PASS  Eligible renewal is bounded, skipped for unchanged tokens and recoverable after credential change")
+
+        try fixture("second", "timeout").write(to: savedSecond)
+        try fixture("first", "active401").write(to: active)
+        await poll()
+        await poll()
+        try check(controller.reauthenticationRequiredIDs == [first] && controller.activeRemainingPercent == nil,
+                  "Transient failure was classified as re-login or stale active quota remained visible")
+        try check(await client.count("quota-timeout") == 2, "Timeout prevented a later quota retry")
+        try check(await client.count("billing-timeout") == 2, "Server failures prevented a later billing retry")
+        try check(await client.count("renew-active401") == 0, "Renewed an active login from a backup")
+        try fixture("second", "disconnect").write(to: savedSecond)
+        await poll()
+        await poll()
+        try check(await client.count("quota-disconnect") == 2, "A dropped connection was treated as revoked login")
+        try desktop.write(to: active)
+        let shared = Data(#"{"tokens":{"account_id":"fixture-second","access_token":"other","refresh_token":"first-live"}}"#.utf8)
+        try shared.write(to: savedSecond)
+        let secondProfile = try await store.profile(id: second)
+        try check(try await !store.permitsSubscriptionCredentialRenewal(profile: secondProfile),
+                  "Allowed reuse of an active refresh token under another profile")
+        try fixture("second", "valid").write(to: savedSecond)
+        await poll()
+        try check(controller.reauthenticationRequiredIDs.isEmpty && controller.activeRemainingPercent != nil,
+                  "A changed active login did not clear rejection")
+        print("PASS  Temporary failures recover independently, Desktop re-login clears rejection")
+
+        let newer = fixture("first", "rotated", refreshed: "2025-01-01T00:00:00Z")
+        try newer.write(to: savedFirst)
+        await poll()
+        try await store.saveCurrentCredential()
+        try check(await client.count("billing-rotated") == 1, "Billing used the predecessor of a rotated credential")
+        try check(try Data(contentsOf: savedFirst) == newer && Data(contentsOf: active) == desktop,
+                  "A newer isolated credential was overwritten or copied to Desktop without a switch")
+        try fixture("second", "wrongOwner", refreshed: "2025-02-01T00:00:00Z").write(to: savedFirst)
+        await poll()
+        try check(try Data(contentsOf: savedFirst) == desktop, "Accepted a newer credential belonging to another profile")
+        print("PASS  Newer same-owner CLI rotation survives synchronization without touching the active login")
     }
 }

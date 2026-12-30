@@ -839,6 +839,15 @@
     };
     group('desk-usage', ['#rangeBar', '#totalPeriod', '.hero']);
     group('desk-details', ['.activity-stack', '#codexAccountSection', '.usage-summary', '.footer']);
+    // Scale the two columns together on large monitors. Measure in CSS pixels
+    // so Windows display scaling is accounted for only once. Leave dialogs,
+    // the menu bar app and embedded previews at their own sizes.
+    const fitDesktop = () => {
+      const scale = Math.max(1, Math.min(3, innerWidth / 1320, innerHeight / 800));
+      document.body.style.setProperty('--desk-scale', scale);
+    };
+    fitDesktop();
+    window.addEventListener('resize', fitDesktop);
   }
   const $ = id => document.getElementById(id);
   const num = v => +v || 0;
@@ -1473,6 +1482,7 @@
     const live = window.AsterControls?.quotaFor(acct?.key);
     const q = window.AsterControls
       ? live && {fiveHourRemaining: live.five, weeklyRemaining: live.week} : acct?.usage;
+    if (live?.needsLogin) return [LANG === 'en' ? 'Sign in again' : '需重新登录'];
     if (!q) return [];
     return [q.fiveHourRemaining != null && t.codexQuota5h(num(q.fiveHourRemaining)),
       q.weeklyRemaining != null && t.codexQuotaWeek(num(q.weeklyRemaining))].filter(Boolean);
@@ -1925,10 +1935,11 @@
     const button = event.target.closest('button[data-account]');
     if (button) selectCodexAccount(button.dataset.account);
   });
-  let lastWidth = document.body.clientWidth;
+  let lastWidth = $('chartStage').clientWidth;
   window.addEventListener('resize', () => {
-    if (lastWidth === document.body.clientWidth) return;
-    lastWidth = document.body.clientWidth;
+    const width = $('chartStage').clientWidth;
+    if (lastWidth === width && !(DESKTOP && COMPACT)) return;
+    lastWidth = width;
     fitAmounts();
     renderChart();
     updateModelFade();

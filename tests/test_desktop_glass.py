@@ -117,12 +117,13 @@ class DesktopGlassTests(unittest.TestCase):
         selection = {"scope": "codex", "account": "api:local:1a", "range": "all", "gran": "all_1d",
                      "view": "grid", "metric": "usd", "section": "settings"}
         with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe",
-                            _windows_work_area=lambda: (1920, 1040)), \
+                            _windows_work_area=lambda: desktop._WorkArea(0, 0, 1920, 1040)), \
                 patch.object(desktop.subprocess, "Popen") as spawn:
             self.assertEqual(self.api("open-explorer", selection), {"opened": True})
             args = spawn.call_args.args[0]
             self.assertEqual(args[0], "msedge.exe")
             self.assertEqual(args[2], "--window-size=1160,800")
+            self.assertEqual(args[3], "--window-position=380,120")
             self.assertTrue(args[1].startswith("--app=" + self.base + "/explorer.html#"))
             url = urlsplit(args[1][len("--app="):])
             self.assertEqual(dict(parse_qsl(url.fragment)), {"key": self.server.token, **selection})
@@ -131,7 +132,7 @@ class DesktopGlassTests(unittest.TestCase):
                 self.request("/api/open-explorer", bad, status=400)
             self.assertEqual(spawn.call_count, 1)
             desktop.open_dashboard_url(self.base)
-            self.assertIn("--window-size=488,800", spawn.call_args.args[0])
+            self.assertIn("--window-size=512,820", spawn.call_args.args[0])
 
 
 class WindowSizingTests(unittest.TestCase):
@@ -157,7 +158,7 @@ class WindowSizingTests(unittest.TestCase):
         user.GetMonitorInfoW.side_effect = info
         shcore.GetDpiForMonitor.side_effect = dpi
         with patch.object(ctypes, "WinDLL", create=True, side_effect={"user32": user, "shcore": shcore}.get):
-            self.assertEqual(desktop._windows_work_area(), (1248, 720))
+            self.assertEqual(desktop._windows_work_area(), desktop._WorkArea(-1872, 0, 1872, 1080, 144))
             self.assertEqual(user.MonitorFromPoint.call_args.args[0].x, -1900)
             shcore.GetDpiForMonitor.side_effect = OSError()
             self.assertIsNone(desktop._windows_work_area())
@@ -168,16 +169,69 @@ class WindowSizingTests(unittest.TestCase):
         url = "http://127.0.0.1:10000/"
         with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "chrome.exe"), \
                 patch.object(desktop.subprocess, "Popen") as spawn:
-            for area, normal, large in [((1092, 582), "488,558", "1068,558"),  # 1366x728 at 125%
-                                        ((400, 720), "376,696", "376,696"),
-                                        (None, None, None)]:
+            for area, normal, large in [
+                (desktop._WorkArea(0, 0, 1366, 728, 120), ("512,558", "290,12"), ("1068,558", "12,12")),
+                (desktop._WorkArea(0, 0, 400, 720), ("376,696", "12,12"), ("376,696", "12,12")),
+                (None, ("512,820", None), ("1160,800", None)),
+            ]:
                 with patch.object(desktop, "_windows_work_area", return_value=area):
-                    for explorer, size in [(False, normal), (True, large)]:
+                    for explorer, (size, position) in [(False, normal), (True, large)]:
                         desktop.open_dashboard_url(url, explorer=explorer)
-                        expected = ["chrome.exe", "--app=" + url]
-                        if size:
-                            expected.append("--window-size=" + size)
+                        expected = ["chrome.exe", "--app=" + url, "--window-size=" + size]
+                        if position:
+                            expected.append("--window-position=" + position)
                         self.assertEqual(spawn.call_args.args[0], expected)
+
+    def test_corrects_only_the_new_tagged_chromium_window(self):
+        import ctypes
+        user = Mock()
+        marker = "0123456789abcdef"
+        url = "http://127.0.0.1:10000/#key=private"
+        area = desktop._WorkArea(-1872, 0, 1872, 1080, 144)
+        old, fresh = 0x100000001, 0x100000002
+        title = f"Aster [{marker}] - Microsoft Edge"
+        titles = {old: title}
+
+        def enumerate_windows(callback, arg):
+            return all(callback(hwnd, arg) for hwnd in titles)
+
+        def launched(*args, **kwargs):
+            # Chrome may hand off to an existing process, and the application
+            # title is only available once the page has loaded.
+            titles.update({3: "Aster", 4: "Aster [0000000000000000]", 5: title, fresh: "Loading"})
+
+        user.EnumWindows.side_effect = enumerate_windows
+        user.GetClassNameW.side_effect = lambda hwnd, buf, _: setattr(
+            buf, "value", "OtherApp" if hwnd == 5 else "Chrome_WidgetWin_1") or 1
+        user.GetWindowTextW.side_effect = lambda hwnd, buf, _: setattr(buf, "value", titles[hwnd]) or 1
+        user.IsWindowVisible.return_value = user.IsZoomed.return_value = True
+        user.IsIconic.return_value = False
+        user.SetThreadDpiAwarenessContext.return_value = 0x100000003
+        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe",
+                            _windows_work_area=lambda: area), \
+                patch.object(ctypes, "WinDLL", create=True, return_value=user), \
+                patch.object(ctypes, "WINFUNCTYPE", create=True, return_value=lambda f: f), \
+                patch.object(desktop.secrets, "token_hex", return_value=marker), \
+                patch.object(desktop.subprocess, "Popen", side_effect=launched) as spawn, \
+                patch.object(desktop.time, "monotonic", side_effect=[0, 0.01, 0.11, 6]), \
+                patch.object(desktop.time, "sleep", side_effect=lambda _: titles.update({fresh: title})):
+            desktop.open_dashboard_url(url)
+        self.assertEqual(spawn.call_args.args[0], ["msedge.exe", "--app=" + url + "&asterWindow=" + marker,
+                                                 "--window-size=512,696", "--window-position=-880,12"])
+        user.ShowWindowAsync.assert_called_once_with(fresh, 4)
+        user.SetWindowPos.assert_called_once_with(fresh, None, -1320, 18, 768, 1044, 0x4014)
+        self.assertEqual(user.SetThreadDpiAwarenessContext.call_args_list, [call(-3), call(0x100000003)])
+
+    def test_native_positioning_failure_never_opens_a_second_browser(self):
+        url = "http://127.0.0.1:10000/#key=private"
+        with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe",
+                            _windows_work_area=lambda: desktop._WorkArea(0, 0, 1920, 1080)), \
+                patch.object(desktop, "_windows_app_placement", return_value=Mock(side_effect=OSError())), \
+                patch.object(desktop.subprocess, "Popen") as spawn, \
+                patch.object(desktop.webbrowser, "open") as fallback:
+            desktop.open_dashboard_url(url)
+            spawn.assert_called_once()
+            fallback.assert_not_called()
 
     def test_unreadable_browser_path_and_failed_launch_fall_back(self):
         paths = [str(ROOT / "locked"), str(ROOT / "browser")]

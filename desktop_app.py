@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -373,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             if code not in {"invalid_url", "invalid_key", "invalid_model", "invalid_name",
                             "key_required", "no_login", "unsupported", "active", "missing",
                             "conflict", "confirmation", "storage", "invalid_request", "python_required",
-                            "cli_missing", "login_failed", "quota_unavailable", "busy",
+                            "cli_missing", "login_failed", "login_required", "quota_unavailable", "busy",
                             "desktop_unavailable", "desktop_busy", "desktop_recovery"}:
                 code = "storage"
             return self.reply(400, code.encode("ascii"))
@@ -491,8 +492,21 @@ def find_windows_app_browser():
     return None
 
 
+class _WorkArea(NamedTuple):
+    # Win32 uses physical screen coordinates, GDK already uses logical ones.
+    x: int
+    y: int
+    width: int
+    height: int
+    dpi: int = 96
+
+    def centered(self, width, height):
+        w, h = round(width * self.dpi / 96), round(height * self.dpi / 96)
+        return self.x + (self.width - w) // 2, self.y + (self.height - h) // 2, w, h
+
+
 def _windows_work_area():
-    """Return the work area of the monitor under the pointer, in logical pixels."""
+    """Return the usable bounds and effective DPI of the monitor under the pointer."""
     import ctypes as ct
     from ctypes import wintypes as wt
 
@@ -525,7 +539,9 @@ def _windows_work_area():
             if dpi_for_monitor(monitor, 0, ct.byref(dx), ct.byref(dy)) != 0 or not dx.value or not dy.value:
                 return None
             rect = info.work  # excludes the taskbar on any edge
-            return (rect.right - rect.left) * 96 // dx.value, (rect.bottom - rect.top) * 96 // dy.value
+            if min(rect.right - rect.left, rect.bottom - rect.top) * 96 // dx.value <= 24:
+                return None
+            return _WorkArea(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, dx.value)
         finally:
             user.SetThreadDpiAwarenessContext(previous)
     except (AttributeError, OSError):
@@ -533,12 +549,83 @@ def _windows_work_area():
         return None
 
 
+def _windows_app_placement(marker, bounds):
+    """Snapshot before launch. A running browser may ignore both geometry flags."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    user = ct.WinDLL("user32")
+    callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    user.EnumWindows.argtypes = (callback, wt.LPARAM)
+    user.SetThreadDpiAwarenessContext.argtypes = (wt.HANDLE,)
+    user.SetThreadDpiAwarenessContext.restype = wt.HANDLE
+    user.GetClassNameW.argtypes = user.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ct.c_int)
+    user.IsWindowVisible.argtypes = user.IsZoomed.argtypes = user.IsIconic.argtypes = (wt.HWND,)
+    user.ShowWindowAsync.argtypes = (wt.HWND, ct.c_int)
+    user.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT)
+
+    def windows():
+        handles = set()
+
+        @callback
+        def collect(hwnd, _):
+            handles.add(hwnd)
+            return True
+
+        if not user.EnumWindows(collect, 0):
+            raise OSError("Cannot enumerate desktop windows")
+        return handles
+
+    existing = windows()
+
+    def place():
+        # Never target a pre-existing browser, even if it opened the URL in a
+        # new tab. The one-use title distinguishes concurrent app launches.
+        text = ct.create_unicode_buffer(512)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            for hwnd in windows() - existing:
+                if not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd):
+                    continue
+                if not user.GetClassNameW(hwnd, text, len(text)) or text.value != "Chrome_WidgetWin_1":
+                    continue
+                if not user.GetWindowTextW(hwnd, text, len(text)) or f"Aster [{marker}]" not in text.value:
+                    continue
+                previous = user.SetThreadDpiAwarenessContext(-3)
+                if not previous:
+                    return
+                try:
+                    if user.IsZoomed(hwnd):
+                        user.ShowWindowAsync(hwnd, 4)  # SW_SHOWNOACTIVATE
+                    # SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER
+                    user.SetWindowPos(hwnd, None, *bounds, 0x4014)
+                finally:
+                    user.SetThreadDpiAwarenessContext(previous)
+                return  # Subsequent resizes belong to the user.
+            time.sleep(0.1)
+
+    return place
+
+
 def _open_app_window(browser, url, area, explorer):
-    args = [browser, f"--app={url}"]
-    if area and min(area) > 24:
-        width = min(1160 if explorer else 488, area[0] - 24)
-        height = min(800, area[1] - 24)
-        args.append(f"--window-size={width},{height}")
+    width, height = (1160, 800) if explorer else (512, 820)
+    if area:
+        width = min(width, area.width * 96 // area.dpi - 24)
+        height = min(height, area.height * 96 // area.dpi - 24)
+    marker = None
+    if not explorer and urlsplit(url).fragment.startswith("key="):
+        marker = secrets.token_hex(8)  # Independent of the private session key.
+        url += "&asterWindow=" + marker
+    args = [browser, f"--app={url}", f"--window-size={width},{height}"]
+    place = None
+    if area and (IS_WINDOWS or not os.environ.get("WAYLAND_DISPLAY")):
+        bounds = area.centered(width, height)
+        args.append(f"--window-position={bounds[0] * 96 // area.dpi},{bounds[1] * 96 // area.dpi}")
+        if IS_WINDOWS and marker:
+            try:
+                place = _windows_app_placement(marker, bounds)
+            except (AttributeError, OSError):
+                pass  # Keep the browser hints if Win32 placement isn't available.
     options = ({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
                if IS_WINDOWS else {"start_new_session": True})
     try:
@@ -551,6 +638,11 @@ def _open_app_window(browser, url, area, explorer):
         pass  # The browser process owns the new window.
     except OSError:
         return False
+    if place:
+        try:
+            place()
+        except OSError:
+            pass  # The window was launched. Never open a second copy on a positioning error.
     return True
 
 
@@ -563,8 +655,10 @@ def open_dashboard_url(url, *, explorer=False):
         if sys.platform.startswith("linux"):
             import linux_app
             browser = linux_app.app_browser()
-            if browser and _open_app_window(browser, url, linux_app.work_area(), explorer):
-                return
+            if browser:
+                rect = linux_app.work_area()
+                if _open_app_window(browser, url, _WorkArea(*rect) if rect else None, explorer):
+                    return
         opener = shutil.which("xdg-open")
         if opener and not os.environ.get("BROWSER"):
             try:

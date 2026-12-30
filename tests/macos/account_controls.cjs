@@ -132,7 +132,18 @@ async function check(browser, compact, lang) {
   assert.equal(await items.first().locator('.as-quota b').first().textContent(),'—');
   assert.equal(await items.first().locator('.as-quota b').last().textContent(),'64%');
   assert.doesNotMatch(await toggle.getAttribute('title'), /0%/);
-  await page.evaluate(()=>window.updateAccounts({...snapshot,busy:true}));
+  await page.evaluate(()=>{
+    snapshot.accounts[1].needsLogin = true;
+    window.updateAccounts(snapshot);
+  });
+  assert.match(await items.nth(1).innerText(), /需重新登录|Sign in again/);
+  assert.doesNotMatch(await items.nth(1).innerText(), /\d+%/);
+  assert.equal(await page.evaluate(()=>AsterControls.quotaFor('test-other').week), null);
+  assert.match(await items.nth(1).locator('button').innerText(), /管理|Manage/);
+  await page.evaluate(()=>{
+    snapshot.accounts[1].needsLogin = false;
+    window.updateAccounts({...snapshot,busy:true});
+  });
   assert(await page.locator('[data-choose]').first().isDisabled());
   await page.evaluate(()=>window.updateAccounts(snapshot));
   await page.click('[data-choose="2"]');
