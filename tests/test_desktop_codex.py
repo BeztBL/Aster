@@ -495,13 +495,36 @@ class AccountServiceTests(unittest.TestCase):
                 self.assertEqual(result[1]["five"], 95)
                 token = self.service.handle(dict(action="review", id=two))["review"]["confirmation"]
                 self.service.handle(dict(action="switch", id=two, confirmation=token))
-                self.service.handle(dict(action="remove", id=one))
+                removal = self.service.handle(dict(action="reviewRemove", id=one))["review"]
+                self.service.handle(dict(action="remove", id=one, confirmation=removal["confirmation"]))
             finally:
                 finish.set()
             rows = self._settled()
             self.assertEqual([a["id"] for a in rows], [two])
             self.assertEqual(quota.call_count, 2)
             self.assertNotIn(one.encode(), self.service.store.usage.read_bytes())
+
+    def test_remove_rejected_active_profile_cancels_targeted_relogin(self):
+        self.home.mkdir()
+        live = self.home / "auth.json"
+        live.write_bytes(LOGIN)
+        ident = self.service.handle(dict(action="capture"))["accounts"][0]["id"]
+        with patch.object(codex, "codex_executable", return_value="mock"), \
+             patch.object(codex, "_quota", side_effect=AccountError("login_required")), \
+             self._cli("import time; time.sleep(30)"):
+            row, = self.service.handle(dict(action="refresh"))["accounts"]
+            self.assertTrue(row["needsLogin"] and row["canRemove"])
+            self.assertEqual(self.service.handle(dict(action="login", id=ident))["login"], "pending")
+            process, folder, _ = self.service.login
+            review = self.service.handle(dict(action="reviewRemove", id=ident))["review"]
+            result = self.service.handle(dict(action="remove", id=ident, confirmation=review["confirmation"]))
+        self.assertFalse(result["accounts"])
+        self.assertNotIn(ident, self.service.failures)
+        self.assertNotIn(ident, self.service.next_read)
+        self.assertIsNotNone(process.poll())
+        self.assertFalse(Path(folder.name).exists())
+        self.assertEqual(self.service.handle(dict(action="loginStatus"))["login"], "failed")
+        self.assertEqual(live.read_bytes(), LOGIN)
 
     def test_cancel_and_shutdown(self):
         def fake(binary, home, login, system_proxy):
@@ -579,6 +602,11 @@ class AccountServiceTests(unittest.TestCase):
                     self.assertTrue(state["accounts"][1]["needsLogin"])
                     self.assertNotIn("synthetic", json.dumps(state))
                     self.assertEqual(post(dict(action="review", id=ident), 400), b"login_required")
+                    self.assertEqual(post(dict(action="remove", id=ident), 400), b"confirmation")
+                    review = post(dict(action="reviewRemove", id=ident))["review"]
+                    self.assertEqual(review["kind"], "account")
+                    result = post(dict(action="remove", id=ident, confirmation=review["confirmation"]))
+                    self.assertEqual([a["id"] for a in result["accounts"]], [pid])
                 with patch.object(server.accounts, 'handle', side_effect=ValueError('example-private-key')):
                     self.assertEqual(post({}, 500), b'storage')
             finally:

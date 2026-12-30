@@ -256,9 +256,20 @@ private enum CustomAPISmoke {
         try await service.switchAccount(to: moved.id)
         let applied = try String(contentsOf: config, encoding: .utf8)
         do {
-            try await store.removeAccount(id: owner)
-            throw TestFailure(reason: "Removed a subscription still in use underneath the API")
+            try await store.removeAccount(id: moved.id)
+            throw TestFailure(reason: "Removed the active API without confirming restoration")
         } catch AccountStoreError.cannotRemoveActiveAccount {}
+        func expectRemovalBlocked() async throws {
+            let before = try [config, registry, firstKeyURL, auth].map { try Data(contentsOf: $0) }
+            do {
+                try await store.removeAccount(id: moved.id, restoreActiveAPI: true)
+            } catch {
+                let after = try [config, registry, firstKeyURL, auth].map { try Data(contentsOf: $0) }
+                try check(before == after, "Rejected API removal changed a file")
+                return
+            }
+            throw TestFailure(reason: "Removed an API after its route changed")
+        }
         guard let providerID = moved.apiProvider else { throw TestFailure(reason: "Missing provider ID") }
         for invalid in [
             applied.replacingOccurrences(of: other, with: endpoint),
@@ -272,10 +283,12 @@ private enum CustomAPISmoke {
             try invalid.write(to: config, atomically: true, encoding: .utf8)
             try await expectUnconfirmed()
             try await expectBlocked(owner, "Accepted provider drift on return to a subscription")
+            try await expectRemovalBlocked()
         }
         let redirect = "chatgpt_base_url = \"\(endpoint)\"\n" + applied
         try redirect.write(to: config, atomically: true, encoding: .utf8)
         try await expectBlocked(owner, "Restored a redirected subscription login")
+        try await expectRemovalBlocked()
         try applied.write(to: config, atomically: true, encoding: .utf8)
         for invalid in [alternateLogin, Data(#"{"OPENAI_API_KEY":"fixture-manual"}"#.utf8),
                         Data(#"{"OPENAI_API_KEY":"manual","tokens":{"account_id":"fixture-original"}}"#.utf8)] {
@@ -314,5 +327,36 @@ private enum CustomAPISmoke {
         try check(try await disk.syncActiveCredential().activeAccountID == owner, "Restarted Codex read the wrong subscription")
         try check(try Data(contentsOf: auth) == newer, "Subscription round trip lost the newer login")
         print("PASS  Preserved independent root edits and token rotations across API and subscription round trips")
+
+        try await service.switchAccount(to: moved.id)
+        let custom = try String(contentsOf: config, encoding: .utf8)
+        try ("# Keep this setting\n" + custom).write(to: config, atomically: true, encoding: .utf8)
+        try await store.removeAccount(id: moved.id, restoreActiveAPI: true)
+        let returned = try String(contentsOf: config, encoding: .utf8)
+        let afterRemoval = try await store.loadRegistry()
+        try check(afterRemoval.activeAccountID == owner && !afterRemoval.accounts.contains(where: { $0.id == moved.id }),
+                  "Active API removal kept the entry or selected another subscription")
+        try check(returned.contains("# Keep this setting") && !returned.contains(movedKey) && !returned.contains(providerID),
+                  "Restoration lost an independent edit or left the API key in config.toml")
+        try check(!files.fileExists(atPath: firstKeyURL.path) && !files.fileExists(atPath: activation.path),
+                  "Managed API secret or activation backup left behind")
+        try check(try Data(contentsOf: auth) == newer, "API removal changed the live Codex login")
+        print("PASS  Confirmed API removal restores configuration and preserves independent edits and the live login")
+
+        try await service.switchAccount(to: second.id)
+        let secondHome = await store.profileHome(id: second.id)
+        try await store.removeAccount(id: owner)
+        try check(try await store.syncActiveCredential().activeAccountID == second.id, "Underlying login removal changed provider")
+        try files.removeItem(at: secondHome)
+        let recovered = AccountStore(baseURL: base, activeHomeURL: home)
+        try check(try await recovered.syncActiveCredential().activeAccountID == second.id,
+                  "Identical activation with missing private profile could not be identified")
+        try await recovered.removeAccount(id: second.id, restoreActiveAPI: true)
+        let clean = try await AccountStore(baseURL: base, activeHomeURL: home).syncActiveCredential()
+        try check(clean.activeAccountID == nil && clean.accounts.map(\.id) == [alternate.id],
+                  "Restoring the API silently re-imported a removed login or switched subscriptions")
+        try check(try String(contentsOf: config, encoding: .utf8) == returned && Data(contentsOf: auth) == newer,
+                  "Restoring a missing API profile changed unrelated settings or credentials")
+        print("PASS  Removed underlying subscription and missing API directory without reimporting or changing login")
     }
 }

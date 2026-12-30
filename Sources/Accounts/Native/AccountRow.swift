@@ -127,6 +127,17 @@ struct AccountRow: View {
                                 title: name + " · " + model.copy("更多操作", "More options", "Altre azioni")) {
                     expanded.toggle()
                 }
+                Button(role: .destructive) {
+                    model.dismissError()
+                    openForm(.remove(AccountRemoval(profile: account, activeID: model.activeAccountID)))
+                } label: {
+                    Label(model.copy("删除", "Delete", "Elimina"), systemImage: "trash")
+                }
+                .buttonStyle(AsterButton(.danger))
+                .fixedSize()
+                .accessibilityLabel(model.copy("删除", "Delete ", "Elimina ") + name)
+                .accessibilityHint(model.copy("打开删除确认页", "Review before deleting", "Conferma prima di eliminare"))
+                .help(model.copy("从 Aster 删除", "Delete from Aster", "Elimina da Aster"))
             }
             if !account.isAPIProfile {
                 AccountQuotas(model: model, profile: account, now: now)
@@ -199,12 +210,6 @@ struct AccountRow: View {
                     Label(model.text("edit_account_note"), systemImage: "pencil")
                 }
                 .buttonStyle(AsterButton(.subtle))
-            }
-            if account.id != model.activeAccountID {
-                Button { openForm(.remove(account.id)) } label: {
-                    Label(model.text("remove"), systemImage: "trash")
-                }
-                .buttonStyle(AsterButton(.danger))
             }
         }
     }

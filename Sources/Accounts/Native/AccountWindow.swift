@@ -10,6 +10,11 @@ struct AccountWindow: View {
 
     private var blocked: Bool { model.isMutating || model.isAddingAccount }
 
+    private func feedback(_ error: OperationError) -> String {
+        if case .form(.remove) = page { return model.removalFeedback(error) }
+        return model.safeFeedback(error)
+    }
+
     var body: some View {
         AsterSurface(clarity: model.clarity) {
             VStack(alignment: .leading, spacing: 12) {
@@ -24,7 +29,7 @@ struct AccountWindow: View {
                 if let error = model.visibleError, !model.reviewingSwitch {
                     HStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle")
-                        Text(model.safeFeedback(error)).fixedSize(horizontal: false, vertical: true)
+                        Text(feedback(error)).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         AsterIconButton(symbol: "xmark", title: model.text("ok"), action: model.dismissError)
                     }

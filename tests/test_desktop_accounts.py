@@ -39,6 +39,234 @@ class DesktopAccountTests(unittest.TestCase):
         review = self.call("review", id=pid)["review"]
         return self.call("switch", id=pid, confirmation=review["confirmation"])
 
+    def remove(self, pid):
+        review = self.call("reviewRemove", id=pid)["review"]
+        return self.call("remove", id=pid, confirmation=review["confirmation"])
+
+    def test_remove_requires_one_time_review_for_this_profile_and_operation(self):
+        api = self.api()
+        account = self.store.import_login(login("first"))["importedID"]
+        secret = self.store.files / api / "api-key"
+        review = self.call("reviewRemove", id=api)["review"]
+        self.assertEqual((review["id"], review["kind"], review["active"]), (api, "api", False))
+        self.assertFalse(review["restartDesktop"])
+        self.assertNotIn("fixture-key", json.dumps(review))
+        self.assertNotIn("example.test", json.dumps(review))
+        with self.assertRaisesRegex(AccountError, "confirmation"):
+            self.call("remove", id=account, confirmation=review["confirmation"])
+        with self.assertRaisesRegex(AccountError, "confirmation"):
+            self.call("remove", id=api, confirmation=review["confirmation"])
+        switch = self.call("review", id=api)["review"]
+        with self.assertRaisesRegex(AccountError, "confirmation"):
+            self.call("remove", id=api, confirmation=switch["confirmation"])
+        remove = self.call("reviewRemove", id=api)["review"]
+        with self.assertRaisesRegex(AccountError, "confirmation"):
+            self.call("switch", id=api, confirmation=remove["confirmation"])
+        remove = self.call("reviewRemove", id=api)["review"]
+        with patch("desktop_accounts.time.monotonic", return_value=1e18):
+            with self.assertRaisesRegex(AccountError, "confirmation"):
+                self.call("remove", id=api, confirmation=remove["confirmation"])
+        remove = self.call("reviewRemove", id=api)["review"]
+        secret.unlink()
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("remove", id=api, confirmation=remove["confirmation"])
+        self.assertEqual(len(self.call("list")["accounts"]), 2)
+        self.assertEqual(self.remove(api)["accounts"][0]["id"], account)
+        (self.store.files / account / "auth.json").unlink()
+        self.assertFalse(self.remove(account)["accounts"])
+        self.assertFalse(self.auth.exists() or self.config.exists())
+
+    def test_forget_active_subscription_does_not_change_codex_or_other_profiles(self):
+        auth = login("first")
+        config = b'# personal settings\n'
+        self.auth.write_bytes(auth)
+        self.config.write_bytes(config)
+        first = self.call("capture")["accounts"][0]["id"]
+        other = self.store.import_login(login("another"))["importedID"]
+        limits = dict(primary=dict(usedPercent=30, durationMinutes=300), planType="plus")
+        self.store.update_quota(first, limits)
+        self.store.apply_with_restart = lambda commit: self.fail("Local removal restarted Codex")
+        review = self.call("reviewRemove", id=first)["review"]
+        self.assertEqual((review["active"], review["restartDesktop"], review["kind"]), (True, False, "account"))
+        self.assertTrue((self.store.files / first / "auth.json").exists())
+        self.store.update_quota(other, limits)
+        row, = self.call("remove", id=first, confirmation=review["confirmation"])["accounts"]
+        self.assertEqual((row["id"], row["five"], row["plan"]), (other, 70, "Plus"))
+        self.assertFalse(row["active"])
+        self.assertFalse((self.store.files / first / "auth.json").exists())
+        for path in (self.store.registry, self.store.usage, self.store.plans):
+            self.assertNotIn(first.encode(), path.read_bytes())
+        self.assertIsNone(json.loads(self.store.registry.read_bytes())["activeAccountID"])
+        self.assertEqual(self.auth.read_bytes(), auth)
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_remove_rejects_codex_home_aliasing_a_saved_profile(self):
+        raw = login("still-live")
+        ident = self.store.import_login(raw)["importedID"]
+        secret = self.store.files / ident / "auth.json"
+        homes = [secret.parent]
+        if os.name != "nt":
+            alias = self.root / "linked"
+            alias.symlink_to(self.store.files, target_is_directory=True)
+            homes.append(alias / ident)
+        for home in homes:
+            self.store = DesktopAccounts(self.data, home)
+            with self.subTest(home=home), self.assertRaisesRegex(AccountError, "conflict"):
+                self.call("reviewRemove", id=ident)
+            self.assertEqual(self.store.auth.read_bytes(), raw)
+            self.assertEqual(len(self.call("list")["accounts"]), 1)
+
+    def test_remove_rejects_hard_link_to_live_auth_introduced_after_review(self):
+        ident = self.store.import_login(login("first"))["importedID"]
+        secret = self.store.files / ident / "auth.json"
+        token = self.call("reviewRemove", id=ident)["review"]["confirmation"]
+        try:
+            os.link(secret, self.auth)
+        except OSError:
+            self.skipTest("Filesystem does not support hard links")
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("remove", id=ident, confirmation=token)
+        self.assertEqual(self.auth.read_bytes(), secret.read_bytes())
+
+    def test_forget_switched_login_preserves_an_unrelated_restore(self):
+        first, second = login("first"), login("second", "test-other")
+        self.auth.write_bytes(first)
+        one = self.call("capture")["accounts"][0]["id"]
+        two = self.store.import_login(second)["importedID"]
+        self.activate(two)
+        self.assertTrue(self.remove(two)["canRestore"])
+        self.assertEqual(self.auth.read_bytes(), second)
+        record = self.store.activation.read_bytes()
+        self.assertNotIn(two.encode(), record)
+        self.assertNotIn(b"second", record)
+        self.assertNotIn(base64.b64encode(second), record)
+        self.store = DesktopAccounts(self.data, self.home)
+        self.auth.write_bytes(b'{"OPENAI_API_KEY":"manual"}')
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("review", id="restore")
+        self.auth.write_bytes(login("second", "rotated"))
+        recaptured = self.call("capture")["accounts"][-1]
+        self.assertTrue(recaptured["active"])
+        self.assertNotEqual(recaptured["id"], two)
+        rows = self.activate("restore")["accounts"]
+        self.assertTrue(rows[0]["active"])
+        self.assertEqual(rows[0]["id"], one)
+        self.assertEqual(self.auth.read_bytes(), first)
+
+    def test_removing_original_login_scrubs_backup_and_preserves_current_login(self):
+        initial = login("forgotten", "prior-credential")
+        self.auth.write_bytes(initial)
+        one = self.call("capture")["accounts"][0]["id"]
+        api = self.api()
+        self.activate(api)
+        self.assertTrue(self.remove(one)["canRestore"])
+        state = self.store.activation.read_bytes()
+        self.assertNotIn(b"forgotten\"", state)
+        self.assertNotIn(base64.b64encode(initial), state)
+        self.assertIsNone(json.loads(state)["auth"])
+        self.assertEqual(self.auth.read_bytes(), initial)
+        rotated = login("forgotten", "renewed")
+        self.auth.write_bytes(rotated)
+        self.assertFalse(self.remove(api)["accounts"])
+        self.assertEqual(self.auth.read_bytes(), rotated)
+        self.assertFalse(self.store.activation.exists() or self.config.exists())
+
+    @unittest.skipUnless(profiles._tomllib, "Needs a compatible TOML reader")
+    def test_forget_active_subscription_keeps_config_overlay_reversible(self):
+        original = b'model_provider = "prior"\n[model_providers.prior]\nname = "prior"\n'
+        self.config.write_bytes(original)
+        active = login("first")
+        self.auth.write_bytes(active)
+        one = self.call("capture")["accounts"][0]["id"]
+        self.activate(one)
+        applied = self.config.read_bytes()
+        self.assertNotEqual(applied, original)
+        self.assertTrue(self.remove(one)["canRestore"])
+        self.assertEqual(self.auth.read_bytes(), active)
+        self.assertEqual(self.config.read_bytes(), applied)
+        self.assertIsNone(json.loads(self.store.activation.read_bytes())["auth"])
+        self.assertFalse(self.activate("restore")["canRestore"])
+        self.assertEqual(self.auth.read_bytes(), active)
+        self.assertEqual(self.config.read_bytes(), original)
+
+    def test_applied_api_removal_restores_before_forgetting_even_if_key_is_missing(self):
+        original = login("original")
+        self.auth.write_bytes(original)
+        self.call("capture")
+        two = self.store.import_login(login("second"))["importedID"]
+        self.activate(two)
+        api = self.api()
+        self.activate(api)
+        (self.store.files / api / "api-key").unlink()
+        restarted = []
+        def restart(commit):
+            restarted.append(True)
+            return dict(commit(), desktopStatus="restarted")
+        self.store.apply_with_restart = restart
+        review = self.call("reviewRemove", id=api)["review"]
+        self.assertTrue(review["active"] and review["restartDesktop"])
+        self.assertEqual(review["kind"], "api")
+        self.assertFalse(restarted)
+        self.assertIn(b"fixture-key", self.config.read_bytes())
+        result = self.call("remove", id=api, confirmation=review["confirmation"])
+        self.assertEqual(restarted, [True])
+        self.assertEqual(result["desktopStatus"], "restarted")
+        self.assertEqual(len(result["accounts"]), 2)
+        self.assertTrue(result["accounts"][0]["active"])
+        self.assertEqual(self.auth.read_bytes(), original)
+        self.assertFalse(self.config.exists() or result["canRestore"])
+
+    def test_applied_api_removal_blocks_mismatches_before_and_during_restart(self):
+        self.auth.write_bytes(login("first"))
+        api = self.api()
+        self.activate(api)
+        secret = self.store.files / api / "api-key"
+        config = self.config.read_bytes()
+        registry = self.store.registry.read_bytes()
+        def interrupted(commit):
+            self.config.write_bytes(b"external")
+            return commit()
+        self.store.apply_with_restart = interrupted
+        review = self.call("reviewRemove", id=api)["review"]
+        other = b'{"OPENAI_API_KEY":"manual"}'
+        self.auth.write_bytes(other)
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("remove", id=api, confirmation=review["confirmation"])
+        self.assertEqual(self.auth.read_bytes(), other)
+        self.assertEqual(self.config.read_bytes(), config)
+        self.auth.write_bytes(login("first"))
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.remove(api)
+        self.assertEqual(self.config.read_bytes(), b"external")
+        self.assertEqual(self.store.registry.read_bytes(), registry)
+        self.assertTrue(secret.exists() and self.store.activation.exists())
+        self.config.write_bytes(config)
+        self.store.activation.unlink()
+        with self.assertRaisesRegex(AccountError, "conflict"):
+            self.call("reviewRemove", id=api)
+        self.assertTrue(secret.exists())
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_api_removal_rolls_back_config_login_backup_and_secret(self):
+        self.auth.write_bytes(login("first"))
+        other = self.store.import_login(login("second"))["importedID"]
+        self.activate(other)
+        api = self.api()
+        self.activate(api)
+        secret = self.store.files / api / "api-key"
+        before = {p: p.read_bytes() for p in
+                  (self.config, self.auth, self.store.registry, self.store.activation, secret)}
+        original = profiles._replace
+        def fail(path, contents):
+            if path == self.store.registry:
+                raise OSError("simulated write failure")
+            original(path, contents)
+        with patch.object(profiles, "_replace", side_effect=fail), self.assertRaisesRegex(AccountError, "storage"):
+            self.remove(api)
+        for path, contents in before.items():
+            self.assertEqual(path.read_bytes(), contents)
+        self.assertFalse(self.store.usage.exists() or self.store.plans.exists())
+
     def test_optional_restart_only_wraps_a_verified_switch(self):
         operations = []
         def mock_restart(commit):
@@ -92,7 +320,7 @@ class DesktopAccountTests(unittest.TestCase):
         secret.write_bytes(b'{"baseURL":"https://example.test/v1","token":"stale"}')
         with self.assertRaisesRegex(AccountError, "key_required"):
             self.call("review", id=one)
-        self.call("remove", id=one)
+        self.remove(one)
         self.assertFalse(secret.exists())
 
     def test_reject_invalid_inputs(self):
@@ -120,7 +348,7 @@ class DesktopAccountTests(unittest.TestCase):
         self.assertIn(b'requires_openai_auth = false', self.config.read_bytes())
         self.assertFalse(self.auth.exists())
         self.store = DesktopAccounts(self.data, self.home)
-        with self.assertRaisesRegex(AccountError, "active"):
+        with self.assertRaisesRegex(AccountError, "confirmation"):
             self.call("remove", id=one)
         with self.assertRaisesRegex(AccountError, "active"):
             self.api(id=one)
@@ -159,7 +387,7 @@ class DesktopAccountTests(unittest.TestCase):
         self.activate(one)
         self.assertEqual(self.store.profile_auth(two), updated)
         self.assertEqual(self.auth.read_bytes(), first)
-        self.call("remove", id=two)
+        self.remove(two)
         self.assertNotIn(two.encode(), self.store.usage.read_bytes())
 
     def test_active_subscription_requires_matching_live_owner(self):
@@ -170,7 +398,7 @@ class DesktopAccountTests(unittest.TestCase):
                 self.auth.write_bytes(other)
                 row, = self.call("list")["accounts"]
                 self.assertFalse(row["active"])
-                self.assertFalse(row["canRemove"])
+                self.assertTrue(row["canRemove"])
                 self.assertEqual(self.auth.read_bytes(), other)
         self.auth.write_bytes(login("first", "rotated"))
         self.assertTrue(self.call("list")["accounts"][0]["active"])
@@ -182,7 +410,8 @@ class DesktopAccountTests(unittest.TestCase):
         imported = self.store.import_login(new, target=one)
         row, = imported["accounts"]
         self.assertEqual(row["label"], "Personal")
-        self.assertFalse(row["active"] or row["canRemove"])
+        self.assertFalse(row["active"])
+        self.assertTrue(row["canRemove"])
         self.assertTrue(row["needsActivation"])
         self.assertNotIn("supersededLogin", json.dumps(imported))
         self.assertNotIn(profiles.login_stamp(old), json.dumps(imported))
@@ -252,7 +481,9 @@ class DesktopAccountTests(unittest.TestCase):
             self.config.write_bytes(changed)
             row, = self.call("list")["accounts"]
             self.assertFalse(row["active"])
-            self.assertFalse(row["canRemove"])
+            self.assertTrue(row["canRemove"])
+            with self.assertRaisesRegex(AccountError, "conflict"):
+                self.call("reviewRemove", id=target)
         self.config.write_bytes(hook + active)
         self.store.activation.unlink()
         with self.assertRaisesRegex(AccountError, "conflict"):
@@ -605,7 +836,7 @@ class DesktopAccountTests(unittest.TestCase):
                 self.assertFalse(profiles._signed_out(raw))
         self.assertFalse(profiles._signed_out(b'{}' + b' ' * (1024 * 1024)))
 
-    def test_signed_out_subscription_can_be_reselected_but_not_removed(self):
+    def test_signed_out_subscription_can_be_reselected_or_removed_after_review(self):
         self.auth.write_bytes(login("acct-first"))
         one = self.call("capture")["accounts"][0]["id"]
         for placeholder in (None, b'{"tokens":{}}'):
@@ -615,11 +846,15 @@ class DesktopAccountTests(unittest.TestCase):
                 self.auth.write_bytes(placeholder)
             row, = self.call("list")["accounts"]
             self.assertFalse(row["active"])
-            self.assertFalse(row["canRemove"])
-            with self.assertRaisesRegex(AccountError, "active"):
+            self.assertTrue(row["canRemove"])
+            with self.assertRaisesRegex(AccountError, "confirmation"):
                 self.call("remove", id=one)
             self.assertTrue(self.activate(one)["accounts"][0]["active"])
             self.assertEqual(self.auth.read_bytes(), login("acct-first"))
+        self.auth.unlink()
+        self.assertFalse(self.remove(one)["accounts"])
+        self.assertFalse(self.auth.exists())
+        self.assertFalse((self.store.files / one / "auth.json").exists())
 
     def test_reviewed_subscription_can_sign_out_before_confirmation(self):
         self.auth.write_bytes(login("acct-first"))

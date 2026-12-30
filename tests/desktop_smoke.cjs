@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory() as root:
     initial_auth = b'{"tokens":{"account_id":"demo","access_token":"synthetic"}}'
     auth.write_bytes(initial_auth)
     import desktop_app as app
+    # Capturing a synthetic login must never start a real CLI or contact a provider.
+    import desktop_codex
+    desktop_codex.codex_executable = lambda: "stub"
+    desktop_codex._quota = lambda executable, raw, proxy: ({"planType": "plus"}, raw)
     app.engine.compute_payload = usage
     app.is_autostart_enabled = lambda: False
     app.open_dashboard_url = lambda url, *args, **kwargs: print(url)
@@ -132,6 +136,7 @@ async function checkQuota(context, url) {
   const first = manager.locator('.am-profile').first();
   const switchFirst = first.locator('[data-am-action=switch]');
   await first.locator('.am-current').waitFor();
+  await first.locator('[data-am-action=remove]').waitFor();
   await manager.locator('[data-am-id=second][data-am-action=switch]').focus();
   Object.assign(rows[0], { active: false, canRemove: false });
   await page.clock.fastForward(25001);
@@ -147,6 +152,7 @@ async function checkQuota(context, url) {
   await page.clock.fastForward(25001);
   await manager.locator('[data-am-id=second][data-am-action=relogin]').waitFor();
   assert.equal(await manager.locator('[data-am-id=second][data-am-action=switch]').count(), 0);
+  await manager.locator('[data-am-id=second][data-am-action=remove]').waitFor();
   assert.doesNotMatch(await second.textContent(), /\d+%/);
   assert.match(await second.textContent(), /需重新登录|Sign in again/);
   Object.assign(next, {needsLogin:false, failed:false, stale:false, fetchedAt:now+125});
@@ -279,12 +285,38 @@ async function check(browser) {
     await action(full, 'confirm-switch');
     await action(full, 'done');
     await checkFiles('original');
+    const detail = full.locator('#asterManager');
+    await manage(full);
+    await action(full, 'remove'); // Inactive API, dismiss first.
+    await detail.getByRole('button', {name:'Remove', exact:true}).waitFor();
+    await action(full, 'cancel');
+    await action(full, 'switch');
+    await action(full, 'confirm-switch');
+    await action(full, 'done');
+    await checkFiles('custom API');
     await manage(full);
     await action(full, 'remove');
+    await detail.getByRole('button', {name:'Restore and remove'}).waitFor();
+    assert(!(await detail.textContent()).includes(dummy));
+    await action(full, 'cancel');
+    await checkFiles('custom API');
+    await action(full, 'remove');
     await action(full, 'confirm-remove');
-    await full.locator('#asterManager [data-am-action=add]').waitFor();
+    await detail.locator('.am-empty').waitFor();
+    await checkFiles('original');
+    await action(full, 'add');
+    await action(full, 'capture');
+    await detail.locator('.am-current').waitFor();
+    await action(full, 'remove');
+    await detail.getByText(/current Codex sign-in/).waitFor();
+    await action(full, 'confirm-remove');
+    await detail.locator('.am-empty').waitFor();
+    await checkFiles('original');
     await action(full, 'close');
     await compact.locator('#asterIdentity .as-name').getByText('Choose account').waitFor();
+    await manage(compact);
+    await compact.locator('#asterManager [data-am-action=capture]').waitFor();
+    await action(compact, 'close');
     await full.close();
     await compact.close();
     await checkQuota(context, url);

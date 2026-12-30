@@ -53,7 +53,16 @@ private enum AccountWindows {
             Spacer()
         })
         try await snapshot("edit", width, 440, list(.form(.edit(personal.id))))
-        try await snapshot("remove", width, 440, list(.form(.remove(personal.id))))
+        let removePersonal = AccountRemoval(profile: personal, activeID: first)
+        let removeCurrent = AccountRemoval(profile: model.accounts[1], activeID: first)
+        let removeAPI = AccountRemoval(profile: model.accounts[3], activeID: first)
+        let staleAPI = AccountRemoval(profile: model.accounts[3], activeID: model.accounts[3].id)
+        guard !removePersonal.current, removeCurrent.current, !removeCurrent.restoresAPI,
+              !removeAPI.restoresAPI, staleAPI.restoresAPI, !staleAPI.stillMatches(model),
+              !(await staleAPI.confirm(model)), model.accounts.count == 7 else { throw Failure.behavior }
+        try await snapshot("remove", width, 440, list(.form(.remove(removePersonal))))
+        try await snapshot("removeCurrent", 528, 390, list(.form(.remove(removeCurrent))))
+        try await snapshot("removeAPI", width, 440, list(.form(.remove(removeAPI))))
         try await snapshot("review", 522, 383, dialog(review))
         try await snapshot("provider", 522, 383, dialog(api))
         model.privateLabels = true
@@ -73,6 +82,8 @@ private enum AccountWindows {
         for _ in 0..<300 where review.working { try await Task.sleep(for: .milliseconds(10)) }
         guard review.phase == .complete, count == 1, model.activeAccountID == personal.id else { throw Failure.behavior }
         try await snapshot("complete", 522, 383, dialog(review))
+        guard !(await removePersonal.confirm(model)), model.accounts.count == 7 else { throw Failure.behavior }
+        try await snapshot("removeChanged", width, 440, list(.form(.remove(removePersonal))))
         // The API review still refers to the previous active account. Reject the stale request.
         api.confirm(model: model) { count += 1 }
         guard api.phase == .failed(nil), count == 2, model.activeAccountID == personal.id else { throw Failure.behavior }
@@ -119,8 +130,9 @@ private enum AccountWindows {
         draft.confirm(model: model) { count += 1 }
         guard draft.phase == .failed(nil), count == 5, model.activeAccountID == activeBefore,
               let edited = model.accounts.last, model.profileLabel(edited) == "Custom API" else { throw Failure.behavior }
-        await model.removeAccount(id: custom.id)
-        guard model.accounts.count == countBefore, model.activeAccountID == activeBefore else { throw Failure.behavior }
+        let customRemoval = AccountRemoval(profile: edited, activeID: model.activeAccountID)
+        guard !customRemoval.restoresAPI, await customRemoval.confirm(model),
+              model.accounts.count == countBefore, model.activeAccountID == activeBefore else { throw Failure.behavior }
         let isolated = AccountStore(baseURL: folder.appendingPathComponent("Accounts"),
                                     activeHomeURL: folder.appendingPathComponent("active"))
         let saved = try await isolated.loadRegistry()
@@ -137,6 +149,20 @@ private enum AccountWindows {
         try await snapshot("english", 522, 383, dialog(SwitchReview(model: model, target: model.accounts[2])))
         await model.setLanguage(.italian)
         try await snapshot("italian", 528, 530, list(.list))
+
+        // Confirm through the same native review used by the visible delete action.
+        // The active login is synthetic and lives under the fixture folder.
+        await model.waitForWeeklyUsageRefresh()
+        let activeURL = folder.appendingPathComponent("active/auth.json")
+        let liveLogin = try Data(contentsOf: activeURL)
+        guard let active = model.accounts.first(where: { $0.id == model.activeAccountID }),
+              active.id == personal.id else { throw Failure.behavior }
+        let deletion = AccountRemoval(profile: active, activeID: model.activeAccountID)
+        guard deletion.current, !deletion.restoresAPI, await deletion.confirm(model) else { throw Failure.behavior }
+        await model.waitForWeeklyUsageRefresh()
+        guard !model.accounts.contains(where: { $0.id == personal.id }), !deletion.stillMatches(model),
+              !(await deletion.confirm(model)), try Data(contentsOf: activeURL) == liveLogin else { throw Failure.behavior }
+        print("PASS  Native removal review rejects stale identities, deletes saved profiles and preserves the active Codex session")
     }
 
     static func snapshot<V: View>(_ file: String, _ width: CGFloat, _ height: CGFloat, _ content: V) async throws {

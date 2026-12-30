@@ -160,10 +160,14 @@ class WindowSizingTests(unittest.TestCase):
         with patch.object(ctypes, "WinDLL", create=True, side_effect={"user32": user, "shcore": shcore}.get):
             self.assertEqual(desktop._windows_work_area(), desktop._WorkArea(-1872, 0, 1872, 1080, 144))
             self.assertEqual(user.MonitorFromPoint.call_args.args[0].x, -1900)
+            user.GetCursorPos.side_effect = lambda pt: 0
+            self.assertIsNotNone(desktop._windows_work_area())
+            point = user.MonitorFromPoint.call_args.args[0]
+            self.assertEqual((point.x, point.y), (0, 0))
             shcore.GetDpiForMonitor.side_effect = OSError()
             self.assertIsNone(desktop._windows_work_area())
         self.assertEqual(user.SetThreadDpiAwarenessContext.call_args_list,
-                         [call(-3), call(0x100000001)] * 2)
+                         [call(-3), call(0x100000001)] * 3)
 
     def test_window_size_on_small_work_areas_and_unknown_displays(self):
         url = "http://127.0.0.1:10000/"
@@ -198,14 +202,16 @@ class WindowSizingTests(unittest.TestCase):
         def launched(*args, **kwargs):
             # Chrome may hand off to an existing process, and the application
             # title is only available once the page has loaded.
-            titles.update({3: "Aster", 4: "Aster [0000000000000000]", 5: title, fresh: "Loading"})
+            titles.update({3: "Aster", 4: "Aster [0000000000000000]", 5: title, 6: title, fresh: "Loading"})
 
         user.EnumWindows.side_effect = enumerate_windows
         user.GetClassNameW.side_effect = lambda hwnd, buf, _: setattr(
             buf, "value", "OtherApp" if hwnd == 5 else "Chrome_WidgetWin_1") or 1
         user.GetWindowTextW.side_effect = lambda hwnd, buf, _: setattr(buf, "value", titles[hwnd]) or 1
-        user.IsWindowVisible.return_value = user.IsZoomed.return_value = True
-        user.IsIconic.return_value = False
+        # A hidden, maximized Edge window already has a title on startup.
+        user.IsWindowVisible.return_value = False
+        user.IsZoomed.return_value = True
+        user.IsIconic.side_effect = lambda hwnd: hwnd == 6
         user.SetThreadDpiAwarenessContext.return_value = 0x100000003
         with patch.multiple(desktop, IS_WINDOWS=True, find_windows_app_browser=lambda: "msedge.exe",
                             _windows_work_area=lambda: area), \

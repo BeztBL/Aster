@@ -112,6 +112,20 @@ extension AppModel {
 
     // Errors from the CLI, file system or provider can contain a path, email or token.
     // Only pass localized, known strings to the UI.
+    func removalFeedback(_ error: OperationError) -> String {
+        if error.message == AccountStoreError.cannotRemoveActiveAccount.localizedDescription {
+            return safeFeedback(error)
+        }
+        if error.message == AccountStoreError.activeCredentialMismatch.localizedDescription {
+            return copy("无法验证当前 Codex 配置。请检查登录状态和 API 设置后重试。",
+                        "Couldn’t verify the current Codex configuration. Check your login and API settings before retrying.",
+                        "Verifica della configurazione di Codex non riuscita. Controlla l’accesso e le impostazioni API e riprova.")
+        }
+        return copy("删除未完成。请检查 Codex 配置和本机文件权限后重试。",
+                    "Couldn’t finish deleting the profile. Check Codex settings and local file permissions.",
+                    "Eliminazione incompleta. Controlla le impostazioni di Codex e le autorizzazioni dei file.")
+    }
+
     func safeFeedback(_ error: OperationError) -> String {
         if let key = error.messageKey { return text(key) }
         switch error.message {
@@ -124,7 +138,9 @@ extension AppModel {
                         "Sign in to Codex, then register the current login under Add account.",
                         "Accedi a Codex, poi registra l’accesso attuale in Aggiungi account.")
         case AccountStoreError.cannotRemoveActiveAccount.localizedDescription:
-            return copy("请先切换到其他账号，再移除此账号。", "Switch accounts before removing this one.", "Cambia account prima di rimuoverlo.")
+            return copy("此 API 正在使用。请返回账号列表，重新确认恢复原配置并删除。",
+                        "This API is active. Go back to the list and confirm restoring settings before deleting.",
+                        "Questa API è attiva. Torna all’elenco e conferma il ripristino prima di eliminarla.")
         case AccountStoreError.targetCredentialMissing.localizedDescription:
             return copy("找不到目标账号的登录信息，请重新登录。", "Sign in to the selected account again.", "Accedi di nuovo all’account selezionato.")
         default:

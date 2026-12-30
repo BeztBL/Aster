@@ -192,7 +192,7 @@
     const controls = dialog.querySelectorAll('button:enabled, input:enabled');
     controls.forEach(el => { el.disabled = true; });
     dialog.setAttribute('aria-busy','true');
-    notice(data.action === 'switch' && dialog.querySelector('[data-restart]')
+    notice(['switch','remove'].includes(data.action) && dialog.querySelector('[data-restart]')
       ? t('正在应用配置并重启桌面端…','Applying settings and restarting Codex desktop…')
       : t('正在处理…','Working…'));
     try {
@@ -240,18 +240,18 @@
       const actions = node('div','actions');
       if (!api) actions.append(button('rename',t('重命名','Rename') + ' ' + name,() =>
         rename(id,hidden ? '' : account.label), 'icon','edit',id));
+      if (api && !active) actions.append(button('edit',t('编辑','Edit') + ' ' + name,() =>
+        perform({action:'details',id}, state => apiForm(state.details)), 'icon','edit',id));
+      if (account.canRemove !== false) {
+        const caption = api ? t('移除 API 配置','Remove API profile') : t('移除账号','Remove account');
+        actions.append(button('remove',caption + ' ' + name,() => remove(account,name),'icon','remove',id));
+      }
       if (!api && account.needsLogin) {
-        if (!active && account.canRemove !== false)
-          actions.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
         actions.append(button('relogin',t('重新登录','Sign in again'),() => login(id),'secondary',null,id));
       } else if (active) {
         item.classList.add('am-active');
         actions.append(node('span','current',icon('check'),t('当前','Active')));
       } else {
-        if (api) actions.append(button('edit',t('编辑','Edit') + ' ' + name,() =>
-          perform({action:'details',id}, state => apiForm(state.details)), 'icon','edit',id));
-        if (account.canRemove !== false)
-          actions.append(button('remove',t('移除','Remove') + ' ' + name,() => remove(id,name),'icon','remove',id));
         actions.append(button('switch',t('切换','Switch'),() => switchTo(id), 'secondary',null,id));
       }
       if (!api) {
@@ -415,13 +415,50 @@
     footer.append(button('cancel',t('取消','Cancel'),back),save);
     address.focus({preventScroll:true});
   }
-  function remove(id,name) {
-    screen(t('移除账号？','Remove account?'),manage);
-    body.append(node('p','hint',t('将从本机移除以下账号及其保存的凭据。','This deletes the following profile and its saved credentials from this device.')),
-      node('strong','value',name));
-    footer.append(button('cancel',t('取消','Cancel'),manage),
-      button('confirm-remove',t('确认移除','Remove'),() => perform({action:'remove',id},
-        state => showAccounts(state,t('已移除。','Removed.'))),'danger','remove'));
+  function restartNote(restart) {
+    const warning = restart
+        ? t('确认后将自动重启 Codex 桌面端（ChatGPT）。正在运行的任务可能中断，请先保存工作。',
+            'Codex desktop (ChatGPT) will restart. Running tasks may be interrupted. Save your work first.')
+        : t('请先结束任务并退出 Codex。确认后请手动重新打开 Codex。',
+            'Finish your tasks and quit Codex first. Reopen Codex manually after confirming.');
+    body.append(node('div','note',icon('switch'),warning));
+  }
+  function remove(account,name) {
+    const {id,kind} = account;
+    const api = kind === 'api';
+    screen(api ? t('移除 API 配置？','Remove API profile?') : t('移除账号？','Remove account?'),manage);
+    perform({action:'reviewRemove',id},({review}) => {
+      if (!review || review.id !== id || review.kind !== kind || !review.confirmation ||
+          typeof review.active !== 'boolean' || review.label !== account.label) throw new Error('confirmation');
+      const restore = api && review.active;
+      const restart = restore && review.restartDesktop === true;
+      const detail = api ? t('自定义 API','Custom API') : t('订阅账号','Subscription');
+      body.append(profile(api ? 'api' : 'user', name, detail));
+      const description = api
+        ? t('移除 Aster 在本机保存的配置和密钥。此操作不会在服务商处吊销密钥。',
+            'Remove the profile and saved key from Aster on this device. This does not revoke the key with your provider.')
+        : t('仅移除 Aster 在本机保存的账号和登录凭据。Codex 的当前登录、订阅和历史用量不受影响。',
+            'Remove the saved account and credentials from Aster on this device. Your current Codex sign-in, subscription and usage history are unchanged.');
+      body.append(node('p','hint',description));
+      if (restore) {
+        body.append(node('p','hint',t('此 API 正在使用。移除时会恢复切换前的 Codex 配置。',
+          'This API is in use. Removing it will restore the previous Codex settings.')));
+        restartNote(restart);
+      }
+      const caption = restore ? t('恢复并移除','Restore and remove') : t('确认移除','Remove');
+      const confirm = button('confirm-remove',caption,() =>
+        perform({action:'remove',id,confirmation:review.confirmation},state => {
+          showAccounts(state, restore ? t('已恢复原配置并移除 API。','Settings restored and API profile removed.')
+                                     : t('已从 Aster 移除。','Removed from Aster.'));
+          if (restart && !['started','restarted'].includes(state.desktopStatus)) {
+            notice(t('已移除并恢复配置。若 Codex 桌面端未打开，请手动启动。',
+              'Removed and restored. Open Codex desktop manually if it did not restart.'),true);
+          }
+        },() => footer.replaceChildren(button('done',t('返回列表','Back to accounts'),manage,'secondary'))),
+      'danger','remove');
+      if (restart) confirm.dataset.restart = 'true';
+      footer.append(button('cancel',t('取消','Cancel'),manage),confirm);
+    });
   }
   function switchTo(id) {
     const restore = id === 'restore';
@@ -441,12 +478,7 @@
           'Codex will send your key and requests to this address when you use the profile.')));
       }
       const restart = review.restartDesktop === true;
-      const warning = restart
-        ? t('确认后将自动重启 Codex 桌面端（ChatGPT）。正在运行的任务可能中断，请先保存工作。',
-            'Codex desktop (ChatGPT) will restart. Running tasks may be interrupted. Save your work first.')
-        : t('请先结束任务并退出 Codex。确认后请手动重新打开 Codex。',
-            'Finish your tasks and quit Codex first. Reopen Codex manually after confirming.');
-      body.append(node('div','note',icon('switch'),warning));
+      restartNote(restart);
       const caption = restart
         ? (restore ? t('恢复并重启','Restore and restart') : t('切换并重启','Switch and restart'))
         : (restore ? t('确认恢复','Restore') : t('确认切换','Switch account'));

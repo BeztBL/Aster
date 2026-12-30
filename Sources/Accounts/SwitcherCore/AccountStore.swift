@@ -130,7 +130,7 @@ public actor AccountStore: AccountStoring {
         var changed = false
         for index in loaded.accounts.indices where loaded.accounts[index].accountID == nil && !loaded.accounts[index].isAPIProfile {
             let profile = loaded.accounts[index]
-            if let identity = try CredentialIdentity.read(from: profileHome(id: profile.id)) {
+            if let identity = try? CredentialIdentity.read(from: profileHome(id: profile.id)) {
                 if let expected = profile.email, let actual = identity.email,
                    expected.caseInsensitiveCompare(actual) != .orderedSame {
                     throw AccountStoreError.activeCredentialMismatch
@@ -379,6 +379,9 @@ public actor AccountStore: AccountStoring {
         try secureAtomicWrite(credential, to: home.appending(path: "auth.json"))
 
         var current = try loadRegistry()
+        #if os(macOS)
+        current.setExcluded(false, identity: AccountIdentity(accountID: profile.accountID, email: profile.email))
+        #endif
         current.accounts.append(profile)
         current.activeAccountID = profile.id
         try saveRegistry(current)
@@ -395,6 +398,9 @@ public actor AccountStore: AccountStoring {
         guard !current.accounts.contains(where: { identity.matches($0) }) else {
             throw AccountStoreError.duplicateAccount
         }
+        #if os(macOS)
+        current.setExcluded(false, identity: identity)
+        #endif
         current.accounts.append(profile)
         try saveRegistry(current)
     }
@@ -428,8 +434,14 @@ public actor AccountStore: AccountStoring {
         try secureAtomicWrite(bytes, to: profileHome(id: profile.id).appending(path: "auth.json"))
     }
 
-    private func registerActiveIdentity(_ identity: AccountIdentity, credential bytes: Data) throws {
+    private func registerActiveIdentity(_ identity: AccountIdentity, credential bytes: Data, registeringCurrent: Bool = false) throws {
         let current = try loadRegistry()
+        #if os(macOS)
+        if !registeringCurrent, current.excludes(identity) {
+            _ = try clearActiveAccountIfMissing()
+            return
+        }
+        #endif
         if let profile = current.accounts.first(where: { !$0.isAPIProfile && identity.matches($0) }) {
             let destination = profileHome(id: profile.id).appending(path: "auth.json")
             let saved = try readChecked(destination)
@@ -468,6 +480,9 @@ public actor AccountStore: AccountStoring {
         try validateSubscriptionRoute()
         #endif
         guard let profile = profiles.first(where: { !$0.isAPIProfile && identity.matches($0) }) else {
+            #if os(macOS)
+            if try loadRegistry().excludes(identity) { return nil }
+            #endif
             throw AccountStoreError.activeProfileMissing
         }
         return profile.id
@@ -496,7 +511,8 @@ public actor AccountStore: AccountStoring {
 
     /// Stop the matching resident reader before replacing its credential. Recheck
     /// the live login after suspension so a newer Desktop login is never lost.
-    public func syncActiveCredential(beforeUpdatingProfile: @Sendable (URL) async throws -> Void) async throws -> AccountRegistry {
+    public func syncActiveCredential(registeringCurrent: Bool = false,
+                                     beforeUpdatingProfile: @Sendable (URL) async throws -> Void) async throws -> AccountRegistry {
         while true {
             #if os(macOS)
             if let apiRegistry = try syncAPIProfile() { return apiRegistry }
@@ -517,12 +533,15 @@ public actor AccountStore: AccountStoring {
                     guard latest.accounts.first(where: { !$0.isAPIProfile && identity.matches($0) })?.id == profile.id else { continue }
                 }
             }
-            try registerActiveIdentity(identity, credential: bytes)
+            try registerActiveIdentity(identity, credential: bytes, registeringCurrent: registeringCurrent)
             return try loadRegistry()
         }
     }
 
-    public func removeAccount(id: UUID) throws {
+    public func removeAccount(id: UUID, restoreActiveAPI: Bool = false) throws {
+        #if os(macOS)
+        try removeLocalProfile(id: id, restoreActiveAPI: restoreActiveAPI)
+        #else
         var current = try loadRegistry()
         guard current.activeAccountID != id else {
             throw AccountStoreError.cannotRemoveActiveAccount
@@ -563,6 +582,7 @@ public actor AccountStore: AccountStoring {
             }
             throw removalError
         }
+        #endif
     }
 
     public func setAccountNote(id: UUID, note: String) throws -> AccountRegistry {
@@ -795,6 +815,122 @@ extension AccountStore {
     private var configURL: URL { activeHomeURL.appending(path: "config.toml") }
     private var activationURL: URL { baseURL.appending(path: "miaoapi-activation.json") }
 
+    /// Removing an entry affects Aster's files. Only an explicitly reviewed
+    /// active API removal also reverses its config.toml overlay. The Desktop
+    /// login is read for identification, never written or removed.
+    private func removeLocalProfile(id: UUID, restoreActiveAPI: Bool) throws {
+        var current = try loadRegistry()
+        guard let profile = current.accounts.first(where: { $0.id == id }) else {
+            throw AccountStoreError.profileNotFound
+        }
+        let directory = profileHome(id: id)
+        var isDirectory: ObjCBool = false
+        let exists = fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory)
+        // A custom CODEX_HOME may use a symlink or a differently cased
+        // spelling of an Aster profile. Never remove that home or its parent.
+        func resolvedPath(_ url: URL) -> String {
+            url.resolvingSymlinksInPath().standardizedFileURL.path.precomposedStringWithCanonicalMapping.lowercased()
+        }
+        let homePath = resolvedPath(activeHomeURL)
+        let privatePath = resolvedPath(directory)
+        guard homePath != privatePath, !homePath.hasPrefix(privatePath + "/"),
+              (!exists || isDirectory.boolValue),
+              (try? fileManager.destinationOfSymbolicLink(atPath: profilesURL.path)) == nil,
+              (try? fileManager.destinationOfSymbolicLink(atPath: directory.path)) == nil else {
+            throw APIProfileError.configurationConflict
+        }
+        let registryData = try readChecked(accountsURL)
+        guard try Self.encoder.encode(Self.decoder.decode(AccountRegistry.self, from: registryData)) ==
+                  Self.encoder.encode(current) else { throw APIProfileError.configurationConflict }
+
+        typealias Edit = (path: URL, before: Data?, after: Data?)
+        var edits: [Edit] = []
+        let isSelected = current.activeAccountID == id
+        if profile.isAPIProfile {
+            let config = try optionalContents(configURL)
+            let backup = try optionalContents(activationURL)
+            let activation = try backup.map { try Self.decoder.decode(APIProfileConfig.self, from: $0) }
+            let marked = APIProfileConfig.markedProvider(in: config) == profile.apiProvider
+            let backedUp = APIProfileConfig.markedProvider(in: activation?.activated) == profile.apiProvider
+            if isSelected || marked || backedUp {
+                guard restoreActiveAPI else { throw AccountStoreError.cannotRemoveActiveAccount }
+                guard isSelected, marked, backedUp, let activation, let config, let backup else {
+                    throw APIProfileError.configurationConflict
+                }
+                let authURL = activeHomeURL.appending(path: "auth.json")
+                let auth = try optionalContents(authURL)
+                let live = try readActiveCredential()?.identity
+                let owner = current.accounts.first { !$0.isAPIProfile && live?.matches($0) == true }
+                if let live, let binding = activation.loginBinding, !current.excludes(live),
+                   owner == nil || binding.owner != owner?.id {
+                    throw AccountStoreError.activeCredentialMismatch
+                }
+                try validateActiveAPI(config, profile: profile, activation: activation)
+                let scratch = baseURL.appending(path: ".remove-\(UUID())", directoryHint: .isDirectory)
+                try fileManager.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+                defer { try? fileManager.removeItem(at: scratch) }
+                let restored = try activation.restoring(current: config, scratch: scratch)
+                try validateRoute(restored)
+                guard try optionalContents(authURL) == auth else { throw APIProfileError.configurationConflict }
+                edits.append((configURL, config, restored))
+                edits.append((activationURL, backup, nil))
+                current.activeAccountID = owner?.id
+            } else if restoreActiveAPI {
+                throw APIProfileError.configurationConflict
+            }
+        } else {
+            guard !restoreActiveAPI else { throw APIProfileError.configurationConflict }
+            let live = try? readActiveCredential()?.identity
+            if let live, live.matches(profile) {
+                current.setExcluded(true, identity: live)
+            } else if isSelected {
+                current.setExcluded(true, identity: AccountIdentity(accountID: profile.accountID, email: profile.email))
+            }
+            if isSelected { current.activeAccountID = nil }
+        }
+        current.accounts.removeAll { $0.id == id }
+        if let raw = try optionalContents(usageCacheURL),
+           var cache = try? Self.decoder.decode(UsageCache.self, from: raw),
+           cache.entries.contains(where: { $0.profileID == id }) {
+            cache.entries.removeAll { $0.profileID == id }
+            edits.append((usageCacheURL, raw, try Self.encoder.encode(cache)))
+        }
+        if let raw = try optionalContents(subscriptionCacheURL),
+           var subscriptions = try? Self.decoder.decode([SubscriptionCacheEntry].self, from: raw),
+           subscriptions.contains(where: { $0.profileID == id }) {
+            subscriptions.removeAll { $0.profileID == id }
+            edits.append((subscriptionCacheURL, raw, try Self.encoder.encode(subscriptions)))
+        }
+        edits.append((accountsURL, registryData, try Self.encoder.encode(current)))
+        var applied: [Edit] = []
+        do {
+            for edit in edits {
+                guard try optionalContents(edit.path) == edit.before else { throw APIProfileError.configurationConflict }
+                try restoreAPIFile(edit.after, at: edit.path)
+                applied.append(edit)
+            }
+            // The credential is the last thing removed. A missing private
+            // directory is already clean and must not strand a registry row.
+            if exists { try removeProfileDirectory(directory) }
+            registry = current
+            usageCache = nil
+            validatedRoute = nil
+        } catch {
+            registry = nil
+            usageCache = nil
+            var failed = false
+            for edit in applied.reversed() {
+                do {
+                    guard try optionalContents(edit.path) == edit.after else { failed = true; continue }
+                    try restoreAPIFile(edit.before, at: edit.path)
+                } catch { failed = true }
+            }
+            if failed { throw APIProfileError.configurationConflict }
+            throw error
+        }
+    }
+
     /// Store a new route or update a specific inactive route. Two accounts
     /// may share a host and still have independent credentials and usage.
     public func saveCustomAPI(id: UUID?, name: String, baseURL: String, token: String, modelID: String) throws -> AccountRegistry {
@@ -910,9 +1046,23 @@ extension AccountStore {
         guard APIProfileConfig.markedProvider(in: activation.activated) == provider else {
             throw APIProfileError.configurationConflict
         }
-        try validateRoute(config, profile: api)
+        guard let config else { throw APIProfileError.configurationConflict }
+        try validateActiveAPI(config, profile: api, activation: activation)
         guard try optionalContents(configURL) == config else { throw APIProfileError.configurationConflict }
         return api
+    }
+
+    private func validateActiveAPI(_ config: Data, profile: AccountProfile, activation: APIProfileConfig) throws {
+        // If the saved key disappeared, an exact match to the original
+        // activation still proves which managed overlay can safely be removed.
+        if !fileManager.fileExists(atPath: apiKeyURL(for: profile.id).path) {
+            guard config == activation.activated,
+                  APIProfileConfig.markedProvider(in: config) == profile.apiProvider else {
+                throw APIProfileError.configurationConflict
+            }
+            return
+        }
+        try validateRoute(config, profile: profile)
     }
 
     private func syncAPIProfile() throws -> AccountRegistry? {

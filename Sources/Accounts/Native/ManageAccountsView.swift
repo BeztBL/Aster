@@ -2,7 +2,29 @@ import SwiftUI
 import SwitcherCore
 
 enum AccountForm: Equatable {
-    case add, renew(UUID), edit(UUID), api(UUID), remove(UUID)
+    case add, renew(UUID), edit(UUID), api(UUID), remove(AccountRemoval)
+}
+
+/// Freeze the effect shown at review time. A background identity refresh must
+/// never silently turn a local deletion into approval to restore Codex settings.
+struct AccountRemoval: Equatable {
+    let profile: AccountProfile
+    let current: Bool
+    var restoresAPI: Bool { current && profile.isAPIProfile }
+
+    init(profile: AccountProfile, activeID: UUID?) {
+        self.profile = profile
+        self.current = profile.id == activeID
+    }
+
+    @MainActor func stillMatches(_ model: AppModel) -> Bool {
+        model.accounts.contains(profile) && (profile.id == model.activeAccountID) == current
+    }
+
+    @MainActor func confirm(_ model: AppModel) async -> Bool {
+        guard stillMatches(model), !model.reviewingSwitch else { return false }
+        return await model.removeAccount(id: profile.id, restoreActiveAPI: restoresAPI)
+    }
 }
 
 /// The web dashboard only requests an account action. All form state, including
@@ -19,6 +41,8 @@ struct ManageAccountsView: View {
     @ViewState private var modelID = ""
     @ViewState private var issue: String?
     @ViewState private var loginIDs: Set<UUID>?
+    @ViewState private var removing = false
+    @ViewState private var restoredAPI = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -77,14 +101,11 @@ struct ManageAccountsView: View {
                 } else {
                     apiErrorNotice(.missing)
                 }
-            case let .edit(id), let .remove(id):
+            case let .remove(request):
+                remove(request)
+            case let .edit(id):
                 if let account = model.accounts.first(where: { $0.id == id }) {
-                    let label = model.profileLabel(account)
-                    if case .edit = form {
-                        editNote(account, label: label)
-                    } else {
-                        remove(account, label: label)
-                    }
+                    editNote(account, label: model.profileLabel(account))
                 } else {
                     Text(model.copy("该账号已移除。", "This profile was removed.", "Profilo già rimosso."))
                         .foregroundStyle(AsterStyle.muted)
@@ -337,29 +358,86 @@ struct ManageAccountsView: View {
         }
     }
 
-    private func remove(_ account: AccountProfile, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            title(model.format("remove_title", label))
-            VStack(alignment: .leading, spacing: 18) {
-                heading("trash", color: AsterStyle.rose, name: label, hint: model.text("remove_body"))
+    private func removalHint(_ request: AccountRemoval) -> String {
+        if request.restoresAPI {
+            return model.copy(
+                "将恢复启用此 API 前的 Codex 配置，并删除 Aster 保存的配置和密钥。服务商处的密钥仍然有效。完成后请手动重启 Codex。",
+                "Restore the previous Codex settings and delete the profile and key saved in Aster. This does not revoke the provider’s key. Restart Codex manually afterwards.",
+                "Ripristina la configurazione precedente di Codex ed elimina il profilo e la chiave salvati in Aster. La chiave non verrà revocata presso il fornitore. Poi riavvia Codex.")
+        }
+        if request.profile.isAPIProfile {
+            return model.copy(
+                "只删除 Aster 在本机保存的 API 配置和密钥。当前 Codex 配置保持不变，也不会撤销服务商处的密钥。",
+                "Delete the API profile and key saved in Aster on this Mac. Codex settings stay unchanged. The provider’s key is not revoked.",
+                "Elimina il profilo API e la chiave da Aster su questo Mac. La configurazione di Codex resta invariata e la chiave non viene revocata presso il fornitore.")
+        }
+        if request.current {
+            return model.copy(
+                "只删除 Aster 保存的账号和登录副本。Codex 将保持登录，订阅不变。之后可在「添加账号」中重新登记当前账号。",
+                "Delete the saved account and its local login copy from Aster. Codex stays signed in and the subscription continues. Register this login again under Add account.",
+                "Elimina da Aster il profilo e la copia locale delle credenziali. L’accesso a Codex e l’abbonamento restano attivi. Puoi registrare di nuovo l’accesso da Aggiungi account.")
+        }
+        return model.copy(
+            "只删除 Aster 在本机保存的账号和登录副本。不会退出 Codex、注销线上账号或取消订阅。",
+            "Delete the saved account and its login copy from Aster on this Mac. Your Codex session, online account and subscription stay unchanged.",
+            "Elimina il profilo e la copia delle credenziali da Aster su questo Mac. La sessione di Codex, l’account online e l’abbonamento restano invariati.")
+    }
+
+    @ViewBuilder private func remove(_ request: AccountRemoval) -> some View {
+        if restoredAPI {
+            heading("checkmark.circle", color: AsterStyle.mint,
+                    name: model.copy("已删除 API 配置", "API profile deleted", "Profilo API eliminato"),
+                    hint: model.copy("已恢复原配置，请手动重启 Codex 使其生效。",
+                                     "Previous settings restored. Restart Codex to apply them.",
+                                     "Configurazione precedente ripristinata. Riavvia Codex per applicarla."))
+                .padding(18).asterGlass()
+            Button(model.text("ok"), action: onDone).buttonStyle(AsterButton(.primary))
+        } else if !removing && !request.stillMatches(model) {
+            heading("exclamationmark.circle", color: AsterStyle.warm,
+                    name: model.copy("账号状态已变化", "The profile has changed", "Il profilo è cambiato"),
+                    hint: model.copy("请返回列表，重新选择要删除的项目。",
+                                     "Go back and select the profile again.",
+                                     "Torna all’elenco e seleziona di nuovo il profilo."))
+                .padding(18).asterGlass()
+        } else {
+            let label = model.profileLabel(request.profile)
+            let api = request.profile.isAPIProfile
+            let action = request.restoresAPI
+                ? model.copy("恢复并删除", "Restore and delete", "Ripristina ed elimina")
+                : model.copy("从 Aster 删除", "Delete from Aster", "Elimina da Aster")
+            title(request.restoresAPI
+                  ? model.copy("删除当前 API 配置？", "Delete the active API profile?", "Eliminare il profilo API attivo?")
+                  : api ? model.copy("删除 API 配置？", "Delete API profile?", "Eliminare il profilo API?")
+                  : model.copy("删除本机保存的账号？", "Delete saved account?", "Eliminare l’account salvato?"))
+            VStack(alignment: .leading, spacing: 16) {
+                heading("trash", color: AsterStyle.rose, name: label, hint: removalHint(request))
+                inlineError
                 HStack(spacing: 10) {
+                    if removing { ProgressView().controlSize(.small) }
                     Spacer()
                     Button(model.text("cancel"), action: onDone)
                         .buttonStyle(AsterButton(.secondary))
-                    Button(model.text("remove"), role: .destructive) {
+                    Button(action, role: .destructive) {
+                        guard !removing else { return }
+                        removing = true
+                        issue = nil
                         Task {
-                            guard account.id != model.activeAccountID else { return }
-                            await model.removeAccount(id: account.id)
-                            if !model.accounts.contains(where: { $0.id == account.id }) { onDone() }
+                            defer { removing = false }
+                            if await request.confirm(model) {
+                                if request.restoresAPI { restoredAPI = true } else { onDone() }
+                            } else if model.visibleError == nil {
+                                issue = model.copy("删除未完成，请稍后重试。", "Couldn’t delete the profile. Try again.",
+                                                   "Eliminazione non riuscita. Riprova.")
+                            }
                         }
                     }
                     .buttonStyle(AsterButton(.danger))
-                    .disabled(account.id == model.activeAccountID)
+                    .accessibilityLabel(action + " · " + label)
                 }
             }
             .padding(18)
             .asterGlass()
-            .disabled(busy)
+            .disabled(busy || removing)
         }
     }
 

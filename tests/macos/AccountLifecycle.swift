@@ -189,6 +189,57 @@ private struct AccountLifecycle {
             try check(controller.visibleError != nil && !controller.activeIdentityConfirmed,
                       "Untracked manual API key in auth.json was not protected")
             print("PASS  Expired/logged-out GPT account still switches cleanly while untracked keys stay protected")
+            await controller.waitForWeeklyUsageRefresh()
+            let manual = try Data(contentsOf: active)
+            let ownHome = target.deletingLastPathComponent()
+            let nested = ownHome.appending(path: "desktop", directoryHint: .isDirectory)
+            try files.createDirectory(at: nested, withIntermediateDirectories: false)
+            let alias = root.appending(path: "desktop-alias")
+            try files.createSymbolicLink(at: alias, withDestinationURL: nested)
+            let lower = ownHome.deletingLastPathComponent().appending(path: first.id.uuidString.lowercased())
+            for overlap in [ownHome, nested, alias, lower] {
+                let unsafe = AccountStore(baseURL: migrated, activeHomeURL: overlap)
+                do {
+                    try await unsafe.removeAccount(id: first.id)
+                } catch {
+                    try check(try Data(contentsOf: target) == identity("first"), "Overlap check modified the live login")
+                    continue
+                }
+                throw CheckFailure(message: "Removed a profile containing the active Codex home")
+            }
+            print("PASS  Rejected equal, nested, symbolic and differently cased live Codex paths")
+            try files.removeItem(at: key.deletingLastPathComponent())
+            try check(await controller.removeAccount(id: api.id), "Could not clean up an API whose private directory was missing")
+            await controller.waitForWeeklyUsageRefresh()
+            try check(try Data(contentsOf: active) == manual, "Removing a missing API profile changed a manual login")
+            try identity("first").write(to: active)
+            let missingCredential = await store.profileHome(id: second.id).appending(path: "auth.json")
+            try files.removeItem(at: missingCredential)
+            try check(await controller.removeAccount(id: second.id), "Could not remove an inactive profile with no credential")
+            await controller.waitForWeeklyUsageRefresh()
+            try check(controller.accounts.map(\.id) == [first.id], "Missing-profile cleanup removed a different account")
+            let unrelated = home.appending(path: "unrelated-settings.txt")
+            try Data("preserve".utf8).write(to: unrelated)
+            try check(await controller.removeAccount(id: first.id), "Could not remove the last active subscription")
+            await controller.waitForWeeklyUsageRefresh()
+            try check(controller.accounts.isEmpty && controller.activeAccountID == nil,
+                      "Automatic refresh imported a login removed from Aster")
+            try check(try Data(contentsOf: active) == identity("first") && Data(contentsOf: unrelated) == Data("preserve".utf8),
+                      "Local removal modified the live credential or other Codex files")
+            try check(!files.fileExists(atPath: target.path), "Saved credential survived removal")
+            let fresh = AccountStore(baseURL: migrated, activeHomeURL: home)
+            let rotation = Data(#"{"tokens":{"account_id":"fixture-first","access_token":"new-session"}}"#.utf8)
+            try rotation.write(to: active)
+            try check(try await fresh.syncActiveCredential().accounts.isEmpty, "Restart or token rotation reimported a removed login")
+            try check(try await fresh.loadUsageCache().entries.isEmpty, "Usage cache retained removed accounts")
+            await controller.registerCurrentAccount()
+            await controller.waitForWeeklyUsageRefresh()
+            try check(controller.accounts.count == 1 && controller.accounts.first?.id == controller.activeAccountID &&
+                      controller.accounts.first?.accountID == first.accountID, "Explicit registration did not restore a removed login")
+            let registered = try await AccountStore(baseURL: migrated, activeHomeURL: home).syncActiveCredential()
+            try check(registered.accounts.count == 1 && registered.activeAccountID == controller.activeAccountID,
+                      "Explicit registration was suppressed on restart")
+            print("PASS  Removed missing, inactive and last active accounts; retained Desktop login and allowed explicit registration")
         }
     }
 }

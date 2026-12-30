@@ -508,7 +508,15 @@ class AccountService:
                 if action == "capture":
                     self._new_login(snapshot)
                 if action == "remove":
-                    self._forget(request["id"])
+                    ident = request["id"]
+                    self._forget(ident)
+                    if self.login_target == ident:
+                        # A second dashboard may have been repairing this
+                        # profile. A late sign-in must not recreate it.
+                        try:
+                            self._cancel()
+                        except (OSError, subprocess.SubprocessError):
+                            pass  # The deletion has already committed.
                 return self._status(snapshot)
         # Manual refresh keeps its synchronous result for existing callers.
         # Concurrent list reads can still observe each profile as it finishes.

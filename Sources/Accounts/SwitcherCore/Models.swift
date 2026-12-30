@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import CryptoKit
+#endif
 
 // Shared account and usage types for both native platform clients.
 
@@ -72,6 +75,37 @@ public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendab
 public struct AccountRegistry: Codable, Equatable, Sendable {
     public var activeAccountID: UUID?
     public var accounts: [AccountProfile]
+    #if os(macOS)
+    // Keep only identity digests, independent of token rotation. Older
+    // registries contain no exclusions and still decode without migration.
+    private struct Exclusion: Codable, Equatable, Sendable {
+        let workspace: Data
+        let member: Data?
+
+        init?(_ identity: AccountIdentity) {
+            guard let id = identity.accountID else { return nil }
+            workspace = Data(SHA256.hash(data: Data(id.utf8)))
+            member = identity.email.map { Data(SHA256.hash(data: Data((id + "\0" + $0.lowercased()).utf8))) }
+        }
+
+        func matches(_ other: Exclusion) -> Bool {
+            workspace == other.workspace && (member == nil || other.member == nil || member == other.member)
+        }
+    }
+    private var excludedLogins: [Exclusion]?
+
+    func excludes(_ identity: AccountIdentity) -> Bool {
+        guard let value = Exclusion(identity) else { return false }
+        return excludedLogins?.contains(where: { $0.matches(value) }) == true
+    }
+
+    mutating func setExcluded(_ excluded: Bool, identity: AccountIdentity) {
+        guard let value = Exclusion(identity) else { return }
+        var list = (excludedLogins ?? []).filter { !$0.matches(value) }
+        if excluded { list.append(value) }
+        excludedLogins = list.isEmpty ? nil : list
+    }
+    #endif
 
     public init(activeAccountID: UUID?, accounts: [AccountProfile]) {
         self.activeAccountID = activeAccountID; self.accounts = accounts
@@ -334,7 +368,7 @@ public enum AccountStoreError: LocalizedError, Equatable, Sendable {
         case .duplicateAccount:
             "This account is already saved. Select the existing account instead."
         case .cannotRemoveActiveAccount:
-            "The active account cannot be removed."
+            "Confirm restoration of the previous Codex settings before removing the active API."
         case .accountOperationInProgress:
             "Wait for the current account operation to finish."
         case .invalidUsageThreshold:

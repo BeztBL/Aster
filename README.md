@@ -35,6 +35,8 @@ On Windows and Linux, Aster requests a compact window for quick quota checks in 
 
 Open the account picker to compare plans and remaining five-hour and weekly quotas. Each subscription refreshes independently. Aster shows the last successful read and hides expired values. Custom API profiles use a URL and key and are excluded from subscription checks.
 
+Use the trash button in **Manage accounts** to remove a saved login or API profile from this device. Aster asks before restoring settings for an active API. [What removal changes](docs/usage.md#remove-an-account-or-api-profile)
+
 If Codex rejects a sign-in, Aster hides that account’s old quotas and shows **Sign in again**. Other accounts keep refreshing. A network timeout triggers an automatic retry.
 
 <p align="center">

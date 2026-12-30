@@ -446,5 +446,15 @@ private struct QuotaRefresh {
         await poll()
         try check(try Data(contentsOf: savedFirst) == desktop, "Accepted a newer credential belonging to another profile")
         print("PASS  Newer same-owner CLI rotation survives synchronization without touching the active login")
+        try fixture("second", "revoked").write(to: savedSecond)
+        await poll()
+        try check(controller.reauthenticationRequiredIDs.contains(second), "Revocation fixture did not require re-login")
+        try check(await controller.removeAccount(id: second), "Revoked profile required authentication before removal")
+        await controller.waitForWeeklyUsageRefresh()
+        try check(controller.reauthenticationRequiredIDs.isEmpty &&
+                  controller.accounts.map(\.id) == profiles.filter { $0.id != second }.map(\.id),
+                  "Removed profile still appeared in accounts or authentication warnings")
+        try check(try Data(contentsOf: active) == desktop, "Removing revoked profile altered the active login")
+        print("PASS  Revoked profile is removable without reauthentication and its warning is cleared")
     }
 }

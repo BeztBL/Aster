@@ -529,8 +529,10 @@ def _windows_work_area():
             return None
         try:
             pt = wt.POINT()
+            # Some launches have no pointer access yet. In that case use
+            # the primary monitor at (0, 0), including taskbar and DPI.
             if not user.GetCursorPos(ct.byref(pt)):
-                return None
+                pt = wt.POINT(0, 0)
             monitor = user.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
             info = MonitorInfo(ct.sizeof(MonitorInfo))
             dx, dy = wt.UINT(), wt.UINT()
@@ -560,7 +562,7 @@ def _windows_app_placement(marker, bounds):
     user.SetThreadDpiAwarenessContext.argtypes = (wt.HANDLE,)
     user.SetThreadDpiAwarenessContext.restype = wt.HANDLE
     user.GetClassNameW.argtypes = user.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ct.c_int)
-    user.IsWindowVisible.argtypes = user.IsZoomed.argtypes = user.IsIconic.argtypes = (wt.HWND,)
+    user.IsZoomed.argtypes = user.IsIconic.argtypes = (wt.HWND,)
     user.ShowWindowAsync.argtypes = (wt.HWND, ct.c_int)
     user.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT)
 
@@ -585,7 +587,9 @@ def _windows_app_placement(marker, bounds):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             for hwnd in windows() - existing:
-                if not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd):
+                # Edge may already have the title while still hidden. Apply
+                # geometry before the first show, but respect a minimize.
+                if user.IsIconic(hwnd):
                     continue
                 if not user.GetClassNameW(hwnd, text, len(text)) or text.value != "Chrome_WidgetWin_1":
                     continue

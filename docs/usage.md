@@ -52,6 +52,13 @@ Open **Codex → Manage accounts → Add account** at the top of either dashboar
 - **Subscription accounts** support browser sign-in. Sign-in and quota refresh require the Codex CLI. On Windows and Linux, **Save current login** can import a readable file-based login. The Mac app supports migration from Codex Account Switcher under its [MIT license](../Sources/Accounts/LICENSE.txt).
 - **Custom API** requires a Responses API compatible base URL and key. Name and model are optional. Choose a trusted HTTPS endpoint. HTTP is allowed only on loopback. Changing the endpoint requires you to enter the key again.
 
+### Remove an account or API profile
+
+Open **Codex → Manage accounts** and select the trash button on the profile. Check the name and the changes before confirming. You can also remove the current account, the last remaining profile or an account that needs a new sign-in.
+
+- **Subscription**　Aster removes its local copy of the login. Your Codex sign-in, subscription and usage history stay intact. To add it again, save the current login or sign in from **Add account**.
+- **API profile**　Removal deletes the profile and key saved by Aster on this device. For an active API, confirmation also restores the previous Codex settings. Save your work and follow any restart prompt. If Aster detects conflicting changes, review them before retrying. You can revoke the key separately with your provider.
+
 ### Check remaining quota
 
 The badge beside the account name reflects the plan reported by the service. Aster displays `prolite` as **Pro100** and `pro` as **Pro**. Unrecognized plans may show **Plan**. Privacy mode hides plan names. A badge never changes your monthly fee settings.

@@ -558,11 +558,8 @@ class DesktopAccounts:
             pid = row["id"]
             is_api = bool(row.get("apiProvider"))
             selected = reg.get("activeAccountID") == pid
-            item = dict(id=pid, label=self._label(row), kind="api" if is_api else "account")
+            item = dict(id=pid, label=self._label(row), kind="api" if is_api else "account", canRemove=True)
             item["active"] = selected and self._current(row, item)
-            if selected and not item["active"]:
-                # The activation record still needs this profile for switch/restore.
-                item["canRemove"] = False
             if item["kind"] == "account":
                 aid = codex_account_id(row.get("accountID"))
                 if aid and counts[aid] == 1:
@@ -643,6 +640,12 @@ class DesktopAccounts:
             state = tx.load(self.activation)
             if state:
                 _check(self._matches(state, raw))
+                if not state.get("api") and state["id"] is None:
+                    # Re-capturing a forgotten live login reattaches the
+                    # outstanding recovery record to its new local ID.
+                    state.update(id=row["id"], owner=identity)
+                    state.pop("forgottenOwner", None)
+                    tx.set(self.activation, _json(state))
             if not state or not state.get("api"):
                 reg["activeAccountID"] = row["id"]
                 row["lastUsedAt"] = _date()
@@ -705,9 +708,17 @@ class DesktopAccounts:
             return False
 
     def _matches(self, state, active):
-        return (_digest(active) == state["liveHash"] or
-                self._same_owner(active, state.get("owner")) or
-                (not state.get("api") and _signed_out(active)))
+        if (_digest(active) == state["liveHash"] or self._same_owner(active, state.get("owner"))
+                or (not state.get("api") and _signed_out(active))):
+            return True
+        # The live login can rotate after its saved profile was forgotten.
+        # Keep the owner check without retaining the account ID or tokens.
+        if state.get("forgottenOwner"):
+            try:
+                return _digest(_json(_identity(active))) == state["forgottenOwner"]
+            except AccountError:
+                pass
+        return False
 
     def _cache(self, tx, pid, quota=None, plan=None):
         usage = tx.load(self.usage, {"entries": []})
@@ -806,9 +817,14 @@ class DesktopAccounts:
             _check(owner and owner["id"] == reg["activeAccountID"])
         if pid == "restore":
             _check(state, "missing")
-            target = next((r for r in reg["accounts"] if self._same_owner(initial_auth, self._owner(r))), None)
-            if target:
-                initial_auth = auth if target is owner and use_live else self._credential(tx, target)
+            if state.get("preserveAuth"):
+                # The original login was explicitly forgotten. Restore only
+                # the configuration, leaving the current Codex login intact.
+                initial_auth, target = auth, owner
+            else:
+                target = next((r for r in reg["accounts"] if self._same_owner(initial_auth, self._owner(r))), None)
+                if target:
+                    initial_auth = auth if target is owner and use_live else self._credential(tx, target)
             tx.set(self.auth, initial_auth)
             tx.set(self.config, original)
             reg["activeAccountID"] = target["id"] if target else None
@@ -839,12 +855,75 @@ class DesktopAccounts:
             live_id = None
         activation = dict(id=pid, api=key is not None, config=_encode(original), auth=_encode(initial_auth),
                           owner=live_id, liveHash=_digest(live), applied=_digest(configured), patch=patch)
+        if state and state.get("preserveAuth"):
+            activation.update(auth=None, preserveAuth=True)
+        if state and state.get("forgottenOwner") and live == auth:
+            activation.update(owner=None, forgottenOwner=state["forgottenOwner"])
         tx.set(self.activation, _json(activation))
         tx.set(self.auth, live)
         tx.set(self.config, configured)
         target["lastUsedAt"] = _date()
         reg["activeAccountID"] = pid
         return review
+
+    def _remove(self, tx, reg, row):
+        """Stage the local deletion and any required restoration for review."""
+        pid = row["id"]
+        secret = self._secret(row)
+        # CODEX_HOME can point into the profile store. Never unlink a live
+        # credential or configuration through an alias, junction or hard link.
+        for live in (self.auth, self.config):
+            try:
+                _check(secret.resolve() != live.resolve() and not secret.samefile(live))
+            except FileNotFoundError:
+                pass  # Missing credential files must not strand a profile.
+            except (OSError, RuntimeError):
+                raise AccountError("conflict") from None
+        selected = reg.get("activeAccountID") == pid
+        api = bool(row.get("apiProvider"))
+        restore = selected and api
+        state = tx.load(self.activation)
+        if state is not None:
+            _check(state["id"] == reg.get("activeAccountID"))
+        if restore:
+            # Never discard an applied API key or its recovery record without
+            # first verifying that this is still the reviewed provider.
+            _check(state and state.get("api") and state.get("patch")
+                   and state["patch"].get("provider") == row["apiProvider"])
+            config = tx.read(self.config)
+            _check(config and state["patch"]["prefix"].startswith("# Aster: " + pid + "\n"))
+            if _tomllib is not None or _digest(config) != state["applied"]:
+                _check(_matches_route(_parse((config or b"").decode("utf-8")), row))
+            self._switch(tx, reg, "restore")
+            tx.set(self.activation, None)
+        elif not api:
+            # Removing a subscription is local only, even after sign-out.
+            # Preserve unrelated recovery data without retaining the removed
+            # login or letting a future Restore bring it back.
+            if selected:
+                _check(not state or not state.get("api"))
+                tx.read(self.auth)
+                tx.read(self.config)
+                reg["activeAccountID"] = None
+            if state:
+                owner = self._owner(row)
+                before = _json(state)
+                if selected:
+                    state["id"] = None
+                if owner and state.get("owner") == owner:
+                    state.update(owner=None, forgottenOwner=_digest(_json(owner)))
+                if self._same_owner(_decode(state["auth"]), owner):
+                    state.update(auth=None, preserveAuth=True)
+                if selected and not state["auth"] and not state.get("patch"):
+                    tx.set(self.activation, None)
+                elif _json(state) != before:
+                    tx.set(self.activation, _json(state))
+        reg["accounts"].remove(row)
+        # Even a missing or unusable credential can be forgotten. Never use a
+        # path from the caller and never recursively delete unrelated files.
+        tx.set(secret, None)
+        return dict(id=pid, label=self._label(row), kind="api" if api else "account",
+                    active=selected, restartDesktop=bool(restore and self.apply_with_restart))
 
     def _finish(self, tx, reg, restoring=False):
         tx.set(self.registry, _json(reg))
@@ -863,7 +942,8 @@ class DesktopAccounts:
         _check(isinstance(req, dict) and isinstance(req.get("action"), str), "invalid_request")
         action = req["action"]
         allowed = {"list": (), "save": ("id", "name", "baseURL", "key", "model"),
-                   "capture": ("name",), "rename": ("id", "name"), "details": ("id",), "remove": ("id",),
+                   "capture": ("name",), "rename": ("id", "name"), "details": ("id",),
+                   "reviewRemove": ("id",), "remove": ("id", "confirmation"),
                    "review": ("id",), "switch": ("id", "confirmation")}
         _check(action in allowed and set(req) <= {"action", *allowed[action]}, "invalid_request")
         pid = req.get("id")
@@ -886,12 +966,25 @@ class DesktopAccounts:
             _check(row.get("apiProvider"), "unsupported")
             return dict(self._snapshot(reg), details=dict(id=pid, name=row.get("note") or "",
                         baseURL=_address(row["apiBaseURL"]), model=_model(row.get("apiModel") or "")))
-        elif action == "remove":
+        elif action in ("reviewRemove", "remove"):
+            approval, self.approval = self.approval, None
             row = self._find(reg, pid)
-            _check(pid != reg.get("activeAccountID"), "active")
-            reg["accounts"].remove(row)
-            tx.set(self._secret(row), None)
+            if action == "reviewRemove":
+                snapshot = self._snapshot(reg)
+                review = self._remove(tx, reg, row)
+                token = secrets.token_urlsafe(32)
+                self.approval = (("remove", pid), token, time.monotonic() + 120,
+                                 tx.fingerprint(), review["restartDesktop"])
+                return dict(snapshot, review=dict(review, confirmation=token))
+            _check(approval and approval[0] == ("remove", pid) and approval[1] == req.get("confirmation")
+                   and time.monotonic() <= approval[2], "confirmation")
+            review = self._remove(tx, reg, row)
+            _check(approval[3] == tx.fingerprint() and approval[4] == review["restartDesktop"])
+            # Like switch review, allow normal quota reads during confirmation.
+            # The fresh cache is included in the same rollback as the deletion.
             self._cache(tx, pid)
+            if review["restartDesktop"]:
+                return self.apply_with_restart(lambda: self._finish(tx, reg))
         elif action == "review":
             self.approval = None
             snapshot = self._snapshot(reg)

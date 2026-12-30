@@ -763,28 +763,33 @@ open class AccountController {
         do {
             try await cancelUsageRefresh()
             guard await store.activeCredentialExists() else { throw AccountStoreError.activeCredentialMissing }
-            try await syncActiveIdentity()
+            try await syncActiveIdentity(registeringCurrent: true)
             await refreshSubscriptionSnapshots()
             visibleError = nil
         } catch { reportError(error) }
     }
 
-    public func removeAccount(id: UUID) async {
-        guard !isMutating, !isAddingAccount else { return }
+    @discardableResult
+    public func removeAccount(id: UUID, restoreActiveAPI: Bool = false) async -> Bool {
+        guard !isMutating, !isAddingAccount else { return false }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
         do {
             try await cancelUsageRefresh()
-            try await syncActiveIdentity()
+            // A revoked or missing saved login must be removable without
+            // refreshing it or importing the current Desktop login first.
             let home = await store.profileHome(id: id)
-            try await store.removeAccount(id: id)
             try await codex.forgetUsageSession(profileHome: home)
+            try await store.removeAccount(id: id, restoreActiveAPI: restoreActiveAPI)
             let registry = try await store.loadRegistry()
             withBatchedUpdates {
                 apply(registry)
+                visibleError = nil
             }
+            return true
         } catch {
             reportError(error)
+            return false
         }
     }
 
@@ -1053,9 +1058,9 @@ open class AccountController {
         usageStates = updated
     }
 
-    private func syncActiveIdentity() async throws {
+    private func syncActiveIdentity(registeringCurrent: Bool = false) async throws {
         do {
-            let registry = try await store.syncActiveCredential(beforeUpdatingProfile: { [codex] home in
+            let registry = try await store.syncActiveCredential(registeringCurrent: registeringCurrent, beforeUpdatingProfile: { [codex] home in
                 try await codex.stopUsageSession(profileHome: home)
             })
             withBatchedUpdates {

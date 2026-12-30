@@ -46,6 +46,7 @@
 }
 #asterManager button.am-icon {width:33px;padding:0;color:var(--sub)}
 #asterManager button.am-secondary {color:var(--t2);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--edge)}
+#asterManager .am-actions [data-am-action=remove] {color:var(--danger);background:#ff809712}
 #asterManager button.am-danger {color:var(--danger);background:#ff809721;box-shadow:inset 0 0 0 1px #ff809735}
 #asterManager button[data-am-action=restore] {margin-right:auto;padding-inline:4px;flex:0 1 auto;color:var(--sub)}
 #asterManager button:hover:enabled {color:var(--t);background-color:var(--hover)}
