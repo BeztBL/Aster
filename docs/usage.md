@@ -27,8 +27,14 @@ Open **Preferences → System → Updates** to check manually, read release note
 
 Choose **Sessions** in the full dashboard and set a time range. For the entire history of a session, choose **All time** and clear the account and model filters. Switching accounts or models within a session does not split it.
 
-- Search by name, panel ID, model or account, or paste a Codex thread link. Names come from the local Codex `session_index.jsonl` index. In privacy mode or without a name, use the platform, anonymous ID and activity time to identify a session.
-- Check one row for its totals or several to combine them. **Select all** adds matches across all pages. Searches preserve earlier selections. Use **Selected only** to review them, or **Clear selection** to see totals for all matches again.
+**A Codex session includes its subagents at every depth by default.** Expand the main session to compare its own usage with each branch. Expand a subagent to see any agents it called. Check a branch for its total or the separate self row for direct usage alone.
+
+For example, if a main session uses 1,000 tokens, a subagent uses 400 and its own child uses 100, the main total is 1,500 and the subagent branch totals 500. Checking both rows still gives 1,500. Aster applies time, model and account filters to individual records before totaling branches.
+
+Refresh usage after upgrading. Aster links older sessions using local Codex logs and database records. Matching subagents remain visible even if the main session has no usage in the current filters. Sessions without evidence of a parent stay separate. Keep your existing ledger.
+
+- Search by name, panel ID, model or account, or paste a Codex thread link. Names come from the local Codex `session_index.jsonl` index. A subagent without a title can display its local nickname and short task name. In privacy mode or without a name, use the platform, anonymous ID and activity time to identify a session.
+- Check one row for its totals or several to combine them. **Select all** adds matches across all pages. Click **Deselect all** in the same spot to remove matches and keep your other selections. Searches preserve earlier selections. Use **Selected only** to review them, or **Clear selection** to see totals for all matches again.
 - The summary shows tokens, input, cache reads and writes, output, steps and estimated API value within the current filters. Choose **View activity** to inspect individual records, or **Overview** for trends across the selected sessions.
 
 Unpriced steps contribute tokens only. Records without session IDs, including xAI billing imports and Codex profile top-ups, appear separately and are excluded from session totals.

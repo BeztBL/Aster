@@ -2,13 +2,13 @@
   <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster 2.1.0</h1>
+<h1 align="center">Aster 2.2.0</h1>
 
 <p align="center"><strong>按会话统计 AI 编程用量，估算 API 费用，查看 Codex 剩余额度。</strong></p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong> &nbsp; · &nbsp;
-  <a href="https://github.com/BeztBL/Aster/releases/tag/v2.1.0">发布说明</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/tag/v2.2.0">发布说明</a> &nbsp; · &nbsp;
   <a href="https://github.com/BeztBL/Aster/blob/main/docs/installation.zh-CN.md">安装指南</a> &nbsp; · &nbsp;
   <a href="https://github.com/BeztBL/Aster/blob/main/docs/usage.zh-CN.md">使用指南</a>
 </p>
@@ -21,15 +21,15 @@
   <a href="#install">系统要求</a>
 </p>
 
-![Aster 会话统计。勾选三个会话后，顶部汇总 Token 用量、输入输出、缓存读写与等效 API 价值。](docs/images/v2.1/sessions.zh-CN.jpg)
+![Aster 会话树。主会话汇总所有层级的子代理，展开可对比各自的用量和费用。](docs/images/v2.2/sessions.zh-CN.jpg)
 
-<p align="center"><sub>图中已选 3 个会话，使用模拟数据。等效 API 价值为估算值，实际费用以账单为准。</sub></p>
+<p align="center"><sub>图中使用模拟数据。等效 API 价值为估算值，实际费用以账单为准。</sub></p>
 
 ## 一个任务用了多少 Token？
 
-打开完整看板的「会话统计」，搜索会话名称或粘贴 Codex 会话链接。勾选一行，即可查看输入、缓存读写、输出和等效 API 价值。如果一个任务分散在几次对话中，继续搜索并勾选，顶部会自动合计。
+在完整看板打开「会话统计」，搜索会话名称或粘贴 Codex 会话链接。主会话默认汇总它和各级子代理的用量。展开后，可以单看主会话自身的消耗，也可以继续展开某个子代理，找到用量最高的环节。
 
-想看会话从开始到现在的全部用量，时间范围选「全部」，再清除模型和账号筛选。点击「查看明细」可逐条核对调用记录。没有会话编号的记录会单独列出。
+勾选多个会话时，父子会话重叠的部分只算一次。想看整个任务的历史用量，选择「全部」并清除账号、模型筛选，再点「查看明细」核对每次调用。Aster 会自动关联本地记录中能确认父子关系的历史会话。
 
 **查看用量无需登录。** Aster 读取本机已有的 Codex、Claude Code、Gemini CLI、Antigravity 和 DeepSeek Harness 记录，也支持导入 xAI 账单 CSV。
 
@@ -64,7 +64,7 @@ macOS 可从菜单栏打开 Aster。Windows 和 Linux 在支持独立窗口的�
 
 <a id="install"></a>
 
-## 下载 Aster 2.1.0
+## 下载 Aster 2.2.0
 
 | 系统 | 下载最新正式版 | 完整解压后运行 |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ macOS 可从菜单栏打开 Aster。Windows 和 Linux 在支持独立窗口的�
 | Linux · x86_64 与 ARM64 | [Aster Linux 版](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
 | macOS 13+ · 仅用量看板 | [AI Usage Hub 通用版](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
-**从 2.0.1 或更早版本升级？** 请先手动下载安装 2.1.0，之后就能收到新版提醒。安装前请退出旧版，原 AI Usage Hub 用量账本会继续沿用。
+**从 2.0.1 或更早版本升级？** 请先手动下载安装 2.2.0，之后就能收到新版提醒。安装前请退出旧版，原 AI Usage Hub 用量账本会继续沿用。
 
 两个 Mac 版本均使用本地签名，未经 Apple 公证。仅含用量看板的 AI Usage Hub 版支持会话统计，不含 Codex 账号管理和新版提醒。
 

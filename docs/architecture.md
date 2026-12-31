@@ -20,6 +20,7 @@ The Python engine reads local sessions and imported billing records, assigns Cod
 ## Codex logs and archives
 
 - **Counting conversations.** Resumed segments of a thread count as one conversation. A child log marked as inheriting parent usage does not add those tokens again.
+- **Session trees.** Aster reads explicit Codex subagent links from local logs and database records. The dashboard receives opaque session references, filters events by time, account and model, then totals the matching branches. Each event remains in its original session and contributes once to overlapping selections. The ledger stores no extra usage for branch totals.
 - **Growing JSONL files.** Before resuming from a saved line boundary, Aster checks the file identity and samples up to 4 KiB each from the start, middle and end of the previously read bytes. A partial final line is revisited. An edit outside the samples can escape detection if the file grows at the same time.
 - **Compressed logs.** Changed `.jsonl.zst` files are read from the start. In order of preference, the decoder is Python 3.14+ `compression.zstd`, the optional `zstandard` package, the `zstd` executable or Node.js with `zlib.createZstdDecompress`.
 - **Missing details.** If decoding fails, the engine can keep earlier usage or fall back to a local thread total. When only a database total is available, it estimates 85% cache reads, 13% uncached input and the remainder as output, with no cache writes. The total can be known even when costs and cache metrics are approximate.

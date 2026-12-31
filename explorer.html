@@ -303,9 +303,21 @@ option{background:var(--panel)}
 .session-search input::placeholder{color:var(--sub)}
 .session-list{padding:0}
 .session-row{display:grid;align-items:center;text-align:right;grid-template-columns:16px minmax(0,1fr) 105px 9% minmax(105px,16%) minmax(80px,12%);gap:12px;padding:12px 18px;font-size:12.5px}
-label.session-row{cursor:pointer;border-top:1px solid var(--line);scroll-margin-top:160px}
-label.session-row:hover{background:var(--hover)}
-label.session-row.chosen{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+.session-item{cursor:pointer;border-top:1px solid var(--line);scroll-margin-top:205px}
+.session-item:hover{background:var(--hover)}
+.session-item.chosen{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+.session-item.nested{padding-block:9px;background-color:#84baf709}
+.session-item.nested:hover{background:var(--hover)}
+.session-item.nested.chosen{background:var(--accent-soft)}
+.session-item .session-name{padding-left:calc(var(--indent,0) * 16px);gap:8px}
+.session-elbow{width:13px;height:12px;margin-top:-8px;border:solid var(--edge);border-width:0 0 1.5px 1.5px;border-radius:0 0 0 5px;flex:none}
+.session-toggle{width:24px;height:24px;flex:none;gap:0;color:var(--accent);background:var(--accent-soft);border-radius:7px}
+.session-toggle .ic{width:15px;height:15px;stroke-width:2.1}
+.session-item[data-session-own] strong{color:var(--t2);font-weight:500}
+.session-agent-count{color:var(--accent);font-weight:540}
+.session-split{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:9px;font-size:11.5px;color:var(--t2)}
+.session-split b{color:var(--t);font-weight:550}
+.session-step-inline{display:none}
 .session-row input{width:15px;height:15px;accent-color:var(--accent);margin:0}
 .session-row small{display:block;margin-top:3px}
 .session-header{color:var(--t2);font-size:11.5px;padding-block:9px;background:#a7cefc0d}
@@ -324,13 +336,14 @@ label.session-row.chosen{background:var(--accent-soft);box-shadow:inset 3px 0 va
   .session-parts small{margin:0;font-size:11px}
   .session-parts b{font-size:12px}
   .session-row{grid-template-columns:16px minmax(0,1fr) 85px 8% 105px 75px;gap:9px;padding-inline:14px}
-  label.session-row{scroll-margin-top:185px}
+  .session-item{scroll-margin-top:220px}
 }
 @media(max-width:955px){
   .session-parts>div{display:block}
   .session-totals strong{font-size:22px}
   .session-tools .field{padding-inline:9px}
   .session-steps{display:none}
+  .session-step-inline{display:inline;font-size:10px;color:var(--sub)}
   .session-row{grid-template-columns:15px minmax(0,1fr) 80px 105px 74px}
 }
 @media(max-width:600px){
@@ -338,7 +351,10 @@ label.session-row.chosen{background:var(--accent-soft);box-shadow:inset 3px 0 va
   .session-summary{padding:10px 12px 12px}
   .session-time{display:none}
   .session-row{grid-template-columns:15px minmax(0,1fr) max(76px,23%) max(51px,15%);gap:7px;padding-inline:10px;font-size:11.5px}
-  .session-name{gap:6px}
+  .session-item .session-name{padding-left:calc(var(--indent,0) * 5px);gap:5px}
+  .session-elbow{width:7px;height:9px}
+  .session-toggle{width:21px;height:21px}
+  .session-split{font-size:11px;gap:2px 9px}
   .session-name .logo{display:none}
   .session-usage strong{font-size:12px}
   .session-totals{grid-template-columns:auto auto;justify-content:space-between}
@@ -369,7 +385,7 @@ $('loadText').textContent=brand;
 $('loading').querySelector('b').innerHTML=P.mark();
 let data, E, offset, today, month, lang='zh', rawPrefs=window.AUH_PREFS||{}, prefs=P.normalize(rawPrefs);
 let style, dock, occluded, barScope, result, selectedRows=[], plotInfo, toastTimer, selectedMonth, previewHeight=580;
-const state={scope:'all',account:'all',model:'',sessions:new Set(),range:'month',gran:'month_1d',metric:'tokens',view:'trend',
+const state={scope:'all',account:'all',model:'',sessions:new Set(),ownSessions:new Set(),range:'month',gran:'month_1d',metric:'tokens',view:'trend',
   section:'overview',tab:'display',from:'',to:'',page:0,order:'tokens',descending:true,expanded:false,proof:'',chronological:false};
 const t=(zh,en)=>lang==='en'?en:zh;
 const int=n=>Math.round(n).toLocaleString('en-US'), money=n=>'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -473,13 +489,14 @@ function filters(){
   const acc=state.account==='all'?-1:E.accounts.indexOf(state.account),app=state.scope==='all'?-1:E.apps.indexOf(state.scope);
   const model=state.model?E.models.indexOf(state.model):-1;
   // Keep other sessions available to add to a selection on the Sessions page.
-  const filterSessions=state.section!=='sessions'&&state.sessions.size;
+  const selection=state.section!=='sessions'&&hasSessionPicks()?sessionUnion():null;
+  const filterSessions=selection?.count;
   const hasAccount=state.account!=='all';
   const matching=new Set(),rs=[];
   for(const r of E.rows){
     if(r[0]<lo||r[0]>data.asOf||r[0]>=until||(state.range==='24h'&&(r[5]&4)))continue;
     if(state.scope!=='all'&&app!==r[1]||hasAccount&&(acc<0||r[2]!==acc))continue;
-    if(filterSessions&&!state.sessions.has(E.sessions[r[4]]))continue;
+    if(filterSessions&&!selection.ids.has(E.sessions[r[4]]))continue;
     if(state.proof&&state.proof!==E.proofs[r[6]])continue;
     matching.add(r[3]);
     if(state.model&&r[3]!==model)continue;
@@ -501,7 +518,7 @@ function filters(){
     ${showAccount?pick('account',acctOptions,state.account,t('Codex 账号与 API','Codex account or API'),hasAccount):''}
     ${pick('model',[['',t('全部模型','All models')],...models.map(m=>[m,m])],state.model,t('模型','Model'),!!state.model)}
     ${state.scope==='codex'||state.section!=='overview'&&showAccount?pick('proof',[['',t('全部归属依据','All evidence')],...Object.entries(proofs())],state.proof,t('Codex 归属依据','Codex evidence'),!!state.proof):''}
-    ${filterSessions?`<button class="field active" data-do="clearSession">${ic('chat')}${filterSessions===1?esc([...state.sessions][0].slice(0,8)):int(filterSessions)+t(' 个会话',' sessions')} ${ic('close')}</button>`:''}
+    ${filterSessions?`<button class="field active" data-do="clearSession">${ic('chat')}${filterSessions===1?esc((selection.roots.values().next().value||selection.own[0]).slice(0,8)):int(filterSessions)+t(' 个会话',' sessions')} ${ic('close')}</button>`:''}
     ${hasAccount||state.model||state.proof||filterSessions?`<button class="ghost" data-do="clearFilters">${ic('reset')}${t('重置','Reset')}</button>`:''}
     <span class="date-label end">${ic('calendar')}${labelDay(lo)}${labelDay(lo)!==labelDay(hi)?'  —  '+labelDay(hi):''}${state.range==='today'||state.range==='24h'?'  ·  '+labelTime(hi).slice(0,5):''}</span></div>`;
   return {title,controls};
@@ -845,31 +862,113 @@ function entry(r,i){
 }
 // Rebuild groups from the current time/platform/account/model slice. Dictionary
 // indices belong to one scan only. Selections and names use the opaque reference.
-const sessionView={query:'',key:'',only:false,order:'last',groups:[],matches:[],other:null};
+const sessionView={query:'',key:'',only:false,order:'last',groups:new Map(),matches:[],other:null,
+  expanded:new Set(),parents:new Map(),orderByParent:[]};
+const hasSessionPicks=()=>state.sessions.size||state.ownSessions.size;
 function resetSessionSearch(){
   Object.assign(sessionView,{query:'',key:'',only:false});
 }
+// Each edge is visited once per snapshot. Drop cyclic edges, retaining the
+// usage of every individual thread, including children of a malformed chain.
+function indexSessionTree(){
+  const parents=new Map(),done=new Set(),order=[];
+  for(const [child,parent] of Object.entries(E.sessionParents||{})){
+    if(child&&typeof parent==='string'&&parent&&child!==parent)parents.set(child,parent);
+  }
+  for(const start of parents.keys()){
+    if(done.has(start))continue;
+    const path=[],visiting=new Set();
+    let id=start;
+    while(parents.has(id)&&!done.has(id)&&!visiting.has(id)){
+      path.push(id);visiting.add(id);id=parents.get(id);
+    }
+    if(visiting.has(id))for(let i=path.indexOf(id);i<path.length;i++)parents.delete(path[i]);
+    while(path.length){
+      const child=path.pop();
+      done.add(child);
+      if(parents.has(child))order.push(child);
+    }
+  }
+  sessionView.parents=parents;
+  sessionView.orderByParent=order;
+}
+// Keep explicit picks across scans, but only sum topmost subtrees. A pick
+// for "own usage" never grants selection to any descendant.
+function sessionUnion(branches=state.sessions,singles=state.ownSessions){
+  const roots=new Set(branches),ids=new Set(roots),own=[];
+  for(const id of sessionView.orderByParent){
+    if(ids.has(sessionView.parents.get(id))){roots.delete(id);ids.add(id)}
+  }
+  for(const id of singles)if(!ids.has(id)){own.push(id);ids.add(id)}
+  return {roots,own,ids,count:roots.size+own.length};
+}
+function mergeUsage(total,part){
+  total.tokens+=part.tokens;total.usd+=part.usd;total.steps+=part.steps;
+  total.unpriced+=part.unpriced;total.estimated+=part.estimated;
+  for(let i=0;i<4;i++)total.parts[i]+=part.parts[i];
+}
 function groupSessions(){
   const groups=new Map(),other=usageTotals();
+  const node=(id,app)=>({...usageTotals(),id,app,first:Infinity,last:-Infinity,
+    name:data.privacyMode?'':E.sessionNames?.[id]||'',models:new Set(),accounts:new Set(),agents:0});
   for(const r of selectedRows){
     const id=E.sessions[r[4]];
     if(!id){addUsage(other,r);continue}
-    if(!groups.has(id)){
-      const app=E.apps[r[1]],name=data.privacyMode?'':E.sessionNames?.[id];
-      groups.set(id,{...usageTotals(),id,app,name:name||'',first:r[0],models:new Set(),accounts:new Set()});
-    }
+    if(!groups.has(id))groups.set(id,node(id,E.apps[r[1]]));
     const g=groups.get(id);
-    addUsage(g,r);g.last=r[0];g.daily=!!(r[5]&7);
+    addUsage(g,r);g.last=r[0];g.first=Math.min(g.first,r[0]);g.daily=!!(r[5]&7);
     g.models.add(E.models[r[3]]);
     if(r[2]>=0)g.accounts.add(E.accounts[r[2]]);
   }
+  // Roll up only the matching rows. A parent without its own rows in the
+  // current period can still host an arbitrarily deep tree of active agents.
+  function include(parent,part){
+    mergeUsage(parent,part);
+    if(part.last>parent.last){parent.last=part.last;parent.daily=part.daily}
+    parent.first=Math.min(parent.first,part.first);
+    for(const m of part.models)parent.models.add(m);
+    for(const a of part.accounts)parent.accounts.add(a);
+  }
+  const {parents,orderByParent}=sessionView;
+  for(let i=orderByParent.length-1;i>=0;i--){
+    const child=groups.get(orderByParent[i]);
+    if(!child)continue;
+    const id=parents.get(child.id);
+    let g=groups.get(id);
+    if(!g?.children){
+      const own=g||node(id,child.app);
+      g=node(id,child.app);
+      include(g,own);
+      own.self=true;g.own=own;g.children=[];
+      groups.set(id,g);
+    }
+    include(g,child);
+    g.agents+=1+child.agents;
+    g.children.push(child);
+  }
   sessionView.other=other;
-  sessionView.groups=[...groups.values()];
-  for(const g of sessionView.groups){
+  sessionView.groups=groups;
+  function describeGroup(g){
     g.source=[...g.accounts].map(accountName).join(' / ');
     g.models=[...g.models].join(' / ');
-    g.search=[g.name,g.id,appName(g.app),g.source,g.models,labelDay(g.last)].join(' ').toLowerCase();
   }
+  for(const g of groups.values()){
+    describeGroup(g);
+    if(g.own)describeGroup(g.own);
+    const direct=g.own||g;
+    g.search=[g.name,g.id,appName(g.app),direct.source,direct.models,labelDay(g.last)].join(' ').toLowerCase();
+  }
+}
+function sessionList(selection){
+  const list=[],groups=sessionView.groups;
+  for(const id of selection.roots)if(groups.has(id))list.push(groups.get(id));
+  for(const id of selection.own){
+    const g=groups.get(id);
+    if(!g)continue;
+    const own=g.own||{...g,self:true};
+    if(Number.isFinite(own.last))list.push(own);
+  }
+  return list;
 }
 async function searchSessions(value){
   // Resolve a pasted Codex thread link locally with the same scheme as engine.py.
@@ -902,12 +1001,14 @@ function sessionsPanel(){
     <section class="panel session-list" id="sessionList"></section>
     <p class="priced-note">${t('仅合计当前筛选范围内的记录。金额按 API 价格估算，实际扣费以服务商账单为准。','Totals include only matching usage in this period. API values are estimates, not billed charges.')}</p>`;
 }
-function sessionSummary(groups){
-  const s=usageTotals(),picked=state.sessions.size,other=sessionView.other;
+function sessionSummary(groups,picked){
+  const s=usageTotals(),other=sessionView.other;
+  let agents=0,agentTokens=0;
   for(const g of groups){
-    s.tokens+=g.tokens;s.usd+=g.usd;s.steps+=g.steps;s.unpriced+=g.unpriced;s.estimated+=g.estimated;
-    for(let i=0;i<4;i++)s.parts[i]+=g.parts[i];
+    mergeUsage(s,g);
+    if(g.own){agents+=g.agents;agentTokens+=g.tokens-g.own.tokens}
   }
+  const overlap=state.sessions.size+state.ownSessions.size>picked;
   const focus=picked?t('已选','Selected'):sessionView.key?t('匹配','Matching'):t('全部','All');
   const n=groups.length;
   const notes=[];
@@ -927,39 +1028,101 @@ function sessionSummary(groups){
       <div><small>${t('等效 API 价值','API equivalent')}</small><strong id="sessionUSD" data-value="${s.usd}" title="$${s.usd.toFixed(5)}">${amount(s)}</strong></div>
       <div class="session-parts">${tokenLabels().map((label,i)=>`<div><small><i class="dot" style="--dot:${tokenColors[i]}"></i>${label}</small><b>${int(s.parts[i])}</b></div>`).join('')}</div>
     </div>
+    ${agents?`<div class="session-split">
+      <span>${t('会话自身','Own usage')} <b>${int(s.tokens-agentTokens)}</b> tokens</span>
+      <span>${t('子代理','Subagents')} × ${int(agents)}　<b>${int(agentTokens)}</b> tokens</span>
+      <span class="session-agent-count">${overlap?t('已去除重复选择','Overlapping selections counted once'):t('已计入合计','Included in total')}</span>
+    </div>`:''}
     ${notes.length?`<small class="session-note">${notes.join('　·　')}</small>`:''}`;
 }
-function sessionRow(g){
-  const selected=state.sessions.has(g.id),code=g.id.slice(0,8);
-  const title=g.name||`${appName(g.app)} · ${code}`;
-  const meta=[g.name?code:'',g.models,g.source].filter(Boolean).join(' · ');
-  const time=g.daily?t('按日汇总','Daily'):labelTime(g.last).slice(0,5);
-  const date=labelDay(g.last),span=`${labelDay(g.first)} ${labelTime(g.first)} — ${date} ${labelTime(g.last)}`;
+function sessionRow(g,depth){
+  const ref=esc(g.id),code=g.id.slice(0,8),child=sessionView.parents.has(g.id);
+  const expanded=sessionView.expanded.has(g.id),selected=(g.self?state.ownSessions:state.sessions).has(g.id);
+  const name=g.name||`${child?t('子代理','Subagent'):appName(g.app)} · ${code}`;
+  const title=g.self?(child?t('子代理自身','Agent only'):t('主会话自身','Main session only')):name;
+  const hasUsage=Number.isFinite(g.last);
+  const meta=[g.self?name:g.name?code:'',g.models,g.source].filter(Boolean).join(' · ');
+  const time=g.daily?t('按日汇总','Daily'):hasUsage?labelTime(g.last).slice(0,5):'';
+  const date=hasUsage?labelDay(g.last):'—',span=hasUsage?`${labelDay(g.first)} ${labelTime(g.first)} — ${date} ${labelTime(g.last)}`:'';
   const breakdown=tokenLabels().map((name,i)=>name+' '+int(g.parts[i])).join(' · ');
-  return `<label class="session-row${selected?' chosen':''}">
-    <input type="checkbox" data-pick-session="${esc(g.id)}" aria-label="${esc(title)}" ${selected?'checked':''}>
-    <span class="row session-name" title="${esc([title,appName(g.app),g.id,g.models,g.source].filter(Boolean).join('\n'))}">${logo(g.app)}
-      <span class="ellipsis"><strong class="ellipsis">${esc(title)}</strong><small class="ellipsis">${esc(meta)}</small></span></span>
+  const toggle=expanded?t('收起子代理','Collapse subagents'):t('展开子代理','Expand subagents');
+  const count=g.agents?t(`${int(g.agents)} 个子代理`,`${int(g.agents)} ${g.agents===1?'subagent':'subagents'}`):'';
+  const select=g.self?'own':'session',attr=g.self?'own':'node';
+  return `<div class="session-row session-item${selected?' chosen':''}${depth?' nested':''}" style="--indent:${Math.min(4,Math.max(0,depth-1))}"
+    data-session-${attr}="${ref}" data-tokens="${g.tokens}" data-usd="${g.usd}" data-steps="${g.steps}">
+    <input type="checkbox" data-pick-${select}="${ref}" aria-label="${esc(g.self?title+' · '+name:title+(count?' · '+count:''))}" ${selected?'checked':''} ${hasUsage?'':'disabled'}>
+    <div class="row session-name" title="${esc([title,appName(g.app),g.id,g.models,g.source].filter(Boolean).join('\n'))}">
+      ${depth?'<span class="session-elbow"></span>':''}
+      ${g.children?`<button type="button" class="session-toggle" data-toggle-session="${ref}" aria-expanded="${expanded}"
+        aria-label="${esc(toggle+' · '+name)}" title="${toggle}">${ic(expanded?'down':'right')}</button>`:!depth&&!g.self?logo(g.app):''}
+      <span class="ellipsis"><strong class="ellipsis">${esc(title)}</strong>
+        <small class="ellipsis">${count?`<span class="session-agent-count">${count}</span> · `:''}${esc(hasUsage?meta:t('本时段无自身用量','No direct usage in this period'))}</small></span>
+    </div>
     <span class="session-time" title="${g.daily?date:span}">${date}<small>${time}</small></span>
     <span class="session-steps">${int(g.steps)}</span>
     <span class="session-usage" title="${breakdown}"><strong>${int(g.tokens)}</strong>
-      <span class="session-bar">${g.parts.map((n,i)=>n?`<i style="flex:${n};background:${tokenColors[i]}"></i>`:'').join('')}</span></span>
+      <span class="session-bar">${g.parts.map((n,i)=>n?`<i style="flex:${n};background:${tokenColors[i]}"></i>`:'').join('')}</span>
+      <span class="session-step-inline">${int(g.steps)} ${t('步',g.steps===1?'step':'steps')}</span></span>
     <span class="session-fee" title="${g.unpriced?t('含未定价步骤','Includes unpriced steps'):'$'+g.usd.toFixed(5)}">${amount(g)}</span>
-  </label>`;
+  </div>`;
+}
+function sessionBranch(root,compare){
+  const stack=[[root,0]],html=[];
+  while(stack.length){
+    const [g,depth]=stack.pop();
+    html.push(sessionRow(g,depth));
+    if(!g.children||!sessionView.expanded.has(g.id))continue;
+    html.push(sessionRow(g.own,depth+1));
+    g.children.sort(compare);
+    for(let i=g.children.length-1;i>=0;i--)stack.push([g.children[i],depth+1]);
+  }
+  return html.join('');
+}
+function allMatchesPicked(list){
+  return list.length>0&&list.every(g=>(g.self?state.ownSessions:state.sessions).has(g.id));
+}
+function toggleSessionMatches(){
+  // Operate on all matching pages. Keep explicitly selected sessions outside
+  // the search, including branches that are currently hidden by a filter.
+  const list=sessionView.matches;
+  if(!allMatchesPicked(list)){
+    for(const g of list)(g.self?state.ownSessions:state.sessions).add(g.id);
+  }else{
+    // An expanded branch can contain extra explicit picks. Clear them too
+    // when they belong to the current results, even if the branch is folded.
+    const branches=list.filter(g=>!g.self).map(g=>g.id);
+    for(const id of sessionUnion(branches,[]).ids){
+      const g=sessionView.groups.get(id);
+      if(!g||!g.search.includes(sessionView.key))continue;
+      state.sessions.delete(id);
+      state.ownSessions.delete(id);
+    }
+    for(const g of list)if(g.self)state.ownSessions.delete(g.id);
+    if(!hasSessionPicks())sessionView.only=false;
+  }
+  drawSessions();
 }
 function drawSessions(keepRows=false){
   const {key,order,groups,only}=sessionView;
-  const checked=g=>state.sessions.has(g.id);
+  const picked=sessionUnion(),chosen=sessionList(picked);
+  const compare=(a,b)=>b[order]-a[order]||b.last-a.last||a.id.localeCompare(b.id);
   if(!keepRows||only){
-    sessionView.matches=groups.filter(g=>(!only||checked(g))&&g.search.includes(key));
-    sessionView.matches.sort((a,b)=>b[order]-a[order]||b.last-a.last||a.id.localeCompare(b.id));
+    const matches=new Set(),own=new Set();
+    for(const g of groups.values()){
+      if(key&&!g.search.includes(key))continue;
+      if(!only||state.sessions.has(g.id))matches.add(g.id);
+      if(only&&state.ownSessions.has(g.id))own.add(g.id);
+    }
+    sessionView.matches=sessionList(sessionUnion(matches,own)).sort(compare);
   }
   const list=sessionView.matches;
   // Search narrows candidates without dropping earlier selections on other pages.
-  $('sessionSummary').innerHTML=sessionSummary(state.sessions.size?groups.filter(checked):list);
+  $('sessionSummary').innerHTML=sessionSummary(picked.count?chosen:list,picked.count);
   const select=document.querySelector('[data-do=selectSessions]'),toggle=document.querySelector('[data-do=onlySessions]');
-  select.textContent=t('全选','Select all')+` (${int(list.length)})`;
-  select.disabled=list.every(checked);toggle.disabled=!state.sessions.size;
+  const undo=allMatchesPicked(list);
+  select.textContent=(undo?t('取消全选','Deselect all'):t('全选','Select all'))+` (${int(list.length)})`;
+  select.disabled=!list.length;
+  toggle.disabled=!picked.count;
   toggle.setAttribute('aria-pressed',String(only));
   if(keepRows&&!only)return;
   const count=Math.max(1,Math.ceil(list.length/perPage));
@@ -970,7 +1133,7 @@ function drawSessions(keepRows=false){
   $('sessionList').innerHTML=`<div class="session-row session-header">
     <span>${t('会话与模型','Session & model')}</span><span class="session-time">${t('最后活跃','Last active')}</span>
     <span class="session-steps">${t('步数','Steps')}</span><span>Tokens</span><span>USD</span>
-    </div>${visible.length?visible.map(sessionRow).join(''):`<div class="empty">${t('没有匹配的会话，试试扩大时间范围或清除筛选。','No matching sessions. Try a longer period or clear filters.')}</div>`}${pages}`;
+    </div>${visible.length?visible.map(g=>sessionBranch(g,compare)).join(''):`<div class="empty">${t('没有匹配的会话，试试扩大时间范围或清除筛选。','No matching sessions. Try a longer period or clear filters.')}</div>`}${pages}`;
 }
 
 function activity(){
@@ -984,7 +1147,7 @@ function activity(){
     ${iconBtn('prev','left',t('上一页','Previous'),!state.page)}${iconBtn('next','right',t('下一页','Next'),state.page+1===count)}</div>`;
   return `<div class="statline"><span><b>${int(n)}</b> ${t('条记录','records')}</span><span class="sep"></span>
     <span><b>${int(s.tokens)}</b> tokens</span><span class="sep"></span><span><b>${amount(s)}</b> ${t('等效价值','API value')}</span>${badges}</div>
-    <div class="between panelhd"><small>${state.sessions.size?t('仅显示所选会话在当前时段内的记录。可在「会话统计」调整选择。','Showing selected sessions in this period. Edit your selection in Sessions.'):t('点会话编号查看同一对话的跨账号记录，点一行展开明细。','Select a conversation ID to follow account changes. Select a row for details.')}</small>${pages}</div>
+    <div class="between panelhd"><small>${hasSessionPicks()?t('仅显示所选会话在当前时段内的记录。可在「会话统计」调整选择。','Showing selected sessions in this period. Edit your selection in Sessions.'):t('点会话编号查看同一对话的跨账号记录，点一行展开明细。','Select a conversation ID to follow account changes. Select a row for details.')}</small>${pages}</div>
     <section class="panel ledger"><div class="entry header">
       <span><button data-do="chronological">${t('记录时间','Time')}${ic(state.chronological?'asc':'desc')}</button></span>
       <span>${t('来源与归属','Source & evidence')}</span><span>${t('模型','Model')}</span><span>Tokens</span><span>USD</span><span>${t('会话','Chat')}</span></div>
@@ -1178,7 +1341,7 @@ function settings(){
 const defaults={today:'today_15m','24h':'h24_1h','7d':'d7_1d',month:'month_1d',all:'all_1d',custom:'custom_1d'};
 function resetFilters(keepSessions=false){
   Object.assign(state,{account:'all',model:'',proof:'',page:0});
-  if(!keepSessions){state.sessions.clear();resetSessionSearch()}
+  if(!keepSessions){state.sessions.clear();state.ownSessions.clear();resetSessionSearch()}
 }
 function changeScope(k,keepSessions=false){
   if(!['all',...P.apps].includes(k))return;
@@ -1214,8 +1377,11 @@ function render(keepScroll=false){
   if(focused?.id==='sessionSearch'){
     $('sessionSearch').focus({preventScroll:true});
     $('sessionSearch').setSelectionRange(focused.selectionStart,focused.selectionEnd);
-  }else if(focused?.dataset.pickSession){
-    document.querySelector('[data-pick-session="'+CSS.escape(focused.dataset.pickSession)+'"]')?.focus({preventScroll:true});
+  }else if(focused){
+    for(const key of ['data-pick-session','data-pick-own','data-toggle-session']){
+      const id=focused.getAttribute(key);
+      if(id)document.querySelector('['+key+'="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+    }
   }
   $('main').scrollTop=scroll;
 }
@@ -1258,11 +1424,13 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{
   const el=ev.target,value=el.value;
-  if(el.dataset.pickSession){
-    if(el.checked)state.sessions.add(el.dataset.pickSession);
-    else state.sessions.delete(el.dataset.pickSession);
+  if(el.dataset.pickSession||el.dataset.pickOwn){
+    const picks=el.dataset.pickOwn?state.ownSessions:state.sessions;
+    const id=el.dataset.pickOwn||el.dataset.pickSession;
+    if(el.checked)picks.add(id);
+    else picks.delete(id);
     const keepRows=!sessionView.only;
-    if(!state.sessions.size)sessionView.only=false;
+    if(!hasSessionPicks())sessionView.only=false;
     el.closest('.session-row').classList.toggle('chosen',el.checked);
     return drawSessions(keepRows);
   }
@@ -1295,6 +1463,8 @@ function expandRow(row){
   row.querySelector('[data-expand]').setAttribute('aria-expanded',String(!info.hidden));
 }
 document.addEventListener('click',ev=>{
+  const item=ev.target.closest('.session-item');
+  if(item&&!ev.target.closest('input,button'))return item.querySelector('input').click();
   const el=ev.target.closest('button,[data-entry]');if(!el||el.disabled||!data)return;
   const d=el.dataset,action=d.do;
   let scroll=false;
@@ -1327,14 +1497,18 @@ document.addEventListener('click',ev=>{
     el.classList.toggle('on',activate);el.setAttribute('aria-checked',String(activate));
     if(desktop)el.disabled=true;
     return post({showInDock:'setShowInDock',floatingWindow:'setFloatingWindow',launchAtLogin:'setLaunchAtLogin'}[d.toggle],activate);
+  }else if(d.toggleSession){
+    const id=d.toggleSession,open=sessionView.expanded;
+    if(open.has(id))open.delete(id);else open.add(id);
+    drawSessions();
+    document.querySelector('[data-toggle-session="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+    return;
   }else if(action==='clearFilters')resetFilters();
-  else if(action==='selectSessions'){
-    for(const g of sessionView.matches)state.sessions.add(g.id);
-    return drawSessions();
-  }else if(action==='onlySessions'){
+  else if(action==='selectSessions')return toggleSessionMatches();
+  else if(action==='onlySessions'){
     sessionView.only=!sessionView.only;state.page=0;return drawSessions();
   }else if(action==='sessionActivity'){state.section='activity';state.page=0}
-  else if(action==='clearSession'){state.sessions.clear();sessionView.only=false;state.page=0}
+  else if(action==='clearSession'){state.sessions.clear();state.ownSessions.clear();sessionView.only=false;state.page=0}
   else if(action==='expand'){state.expanded=!state.expanded;scroll=true}
   else if(action==='chronological'){state.chronological=!state.chronological;state.page=0}
   else if(action==='prev'||action==='next')state.page+=action==='prev'?-1:1;
@@ -1368,7 +1542,7 @@ window.applySelection=(s={})=>{
   else if(s.section==='settings')state.tab='display';
   if(s.account&&s.account!=='all'&&E.accounts.includes(s.account)){state.account=s.account;state.scope='codex'}
   if(s.model&&E.models.includes(s.model))state.model=s.model;
-  if(s.session&&E.sessions.includes(s.session))state.sessions.add(s.session);
+  if(s.session&&(E.sessions.includes(s.session)||sessionView.parents.has(s.session)||[...sessionView.parents.values()].includes(s.session)))state.sessions.add(s.session);
   if(s.proof&&E.proofs.includes(s.proof))state.proof=s.proof;
   if(['tokens','usd'].includes(s.metric))state.metric=s.metric;
   if(['trend','grid'].includes(s.view))state.view=s.view;
@@ -1389,10 +1563,11 @@ window.updateDashboard=(payload,barStyle,showInDock,isOccluded,scope,savedLang)=
   if(hideNames){
     // A previous search may contain an account alias or session name.
     resetSessionSearch();
-    sessionView.groups=[];sessionView.matches=[];
+    sessionView.groups.clear();sessionView.matches=[];
   }
   if(desktop)rawPrefs=window.AUH_PREFS||{};
   data=payload;E=data.explorer;offset=E.utcOffsetSeconds;today=labelDay(data.asOf);month=today.slice(0,7);
+  indexSessionTree();
   if(!selectedMonth||selectedMonth===previousMonth)selectedMonth=month;
   state.from||=month+'-01';state.to||=today;
   style=barStyle;dock=showInDock;occluded=isOccluded;barScope=scope;lang=savedLang==='en'?'en':'zh';
@@ -1408,7 +1583,7 @@ window.updateDashboard=(payload,barStyle,showInDock,isOccluded,scope,savedLang)=
     syncWindowControls();
     if($('preview'))return updateDisplay();
     if($('planSummary')&&previousMonth===month)return planResults();
-    if(document.activeElement?.matches('input:not([data-pick-session],#sessionSearch),select'))return;
+    if(document.activeElement?.matches('input:not([data-pick-session],[data-pick-own],#sessionSearch),select'))return;
   }
   render(!first);
 };

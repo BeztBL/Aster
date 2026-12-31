@@ -2,13 +2,13 @@
   <img src="assets/app.png" width="72" height="72" alt="">
 </p>
 
-<h1 align="center">Aster 2.1.0</h1>
+<h1 align="center">Aster 2.2.0</h1>
 
 <p align="center"><strong>See how many tokens a coding task used, estimate its API cost and check your Codex quota.</strong></p>
 
 <p align="center">
   <strong>English</strong> · <a href="https://github.com/BeztBL/Aster/blob/main/README.zh-CN.md">简体中文</a> &nbsp; · &nbsp;
-  <a href="https://github.com/BeztBL/Aster/releases/tag/v2.1.0">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/BeztBL/Aster/releases/tag/v2.2.0">Release notes</a> &nbsp; · &nbsp;
   <a href="https://github.com/BeztBL/Aster/blob/main/docs/installation.md">Installation</a> &nbsp; · &nbsp;
   <a href="https://github.com/BeztBL/Aster/blob/main/docs/usage.md">User guide</a>
 </p>
@@ -21,15 +21,15 @@
   <a href="#install">Requirements</a>
 </p>
 
-![Aster’s Sessions view with three conversations selected and a breakdown of their combined token usage.](docs/images/v2.1/sessions.en.jpg)
+![Aster session tree with a task total, the main session’s own usage and its Codex subagents.](docs/images/v2.2/sessions.en.jpg)
 
-<p align="center"><sub>Three sessions selected · Sample data · API values are estimates. Check your invoice for actual charges.</sub></p>
+<p align="center"><sub>Sample data · API values are estimates. Check your invoice for actual charges.</sub></p>
 
 ## How much did one task use?
 
-Open **Sessions** in the full dashboard. Search by name or paste a Codex thread link. Check one session to see its input, cache reads and writes, output and estimated API value. If the work spans several conversations, keep searching and checking rows to combine them.
+Open **Sessions** in the full dashboard and search by name or paste a Codex thread link. The main session includes its subagents at every depth. Expand a task to see what the main session used on its own, then follow individual branches to find the most expensive steps.
 
-Choose **All time** and clear model and account filters for a session’s full history. **View activity** shows the individual steps. Records without a session ID appear separately.
+Select multiple sessions to combine them. Overlapping branches count once. For a task’s entire history, choose **All time**, clear account and model filters, then choose **View activity** to inspect each call. Aster also links older sessions when local records identify their parents.
 
 **No sign-in is required to view usage.** Aster reads local records from Codex, Claude Code, Gemini CLI, Antigravity and DeepSeek Harness. You can also import an xAI billing CSV.
 
@@ -64,7 +64,7 @@ If Codex rejects a sign-in, Aster hides that account’s old quotas and shows **
 
 <a id="install"></a>
 
-## Download Aster 2.1.0
+## Download Aster 2.2.0
 
 | Platform | Latest release | Run after extracting |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ If Codex rejects a sign-in, Aster hides that account’s old quotas and shows **
 | Linux · x86_64 and ARM64 | [Aster for Linux](https://github.com/BeztBL/Aster/releases/latest/download/Aster-Linux.tar.gz) | `sh install.sh` |
 | macOS 13+ · Dashboard only | [AI Usage Hub Universal](https://github.com/BeztBL/Aster/releases/latest/download/AIUsageHub-macOS-Universal.zip) | `Install_AIUsageHub.command` |
 
-**Upgrading from 2.0.1 or earlier?** Download and install 2.1.0 manually to receive future release notices. Quit the old app first. Aster reuses your existing AI Usage Hub ledger.
+**Upgrading from 2.0.1 or earlier?** Download and install 2.2.0 manually to receive future release notices. Quit the old app first. Aster reuses your existing AI Usage Hub ledger.
 
 Both Mac builds are locally signed and have not been notarized by Apple. The dashboard-only AI Usage Hub build includes **Sessions** but omits Codex account management and release notifications.
 

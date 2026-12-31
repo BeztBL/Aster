@@ -15,7 +15,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 from compat import atomic_write_text, default_data_dir, file_lock
 
 
-CURRENT_VERSION = "2.1.0"
+CURRENT_VERSION = "2.2.0"
 FEED = "https://api.github.com/repos/BeztBL/Aster/releases/latest"
 TAG_URL = "https://github.com/BeztBL/Aster/releases/tag/v"
 INTERVAL = 6 * 3600

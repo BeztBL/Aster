@@ -126,6 +126,12 @@ async function check(browser, lang, colorScheme) {
   await select({ section: 'sessions', scope: 'all', range: 'today' });
   await sessions(650, 15, 4, 3);
   const pick = id => find('[data-pick-session="' + id + '"]');
+  const bulk = find('[data-do=selectSessions]');
+  const checkBulk = async (count, deselect) => {
+    const labels = lang === 'zh' ? ['全选', '取消全选'] : ['Select all', 'Deselect all'];
+    assert.equal(await bulk.isDisabled(), count === 0);
+    assert.equal((await bulk.textContent()).trim(), labels[Number(deselect)] + ' (' + count + ')');
+  };
   await pick('shared123').check();
   await sessions(400, 10, 2, 1); // Two models and two accounts, one session.
   await pick('claude789').check();
@@ -203,8 +209,158 @@ async function check(browser, lang, colorScheme) {
   assert.doesNotMatch(await find('#sessionList').innerHTML(), /Demo/);
   await search.fill('demo');
   assert.equal(await find('.session-name').count(), 0);
+  await checkBulk(0, false);
   await search.fill('');
   await click('[data-do=clearSession]');
+
+  // Archived parent → worker → reviewer, plus a sibling and an unrelated session.
+  // Each row contains the thread's own usage only. Ancestors may fall outside the range.
+  const tree = fixture();
+  const [root, worker, leaf, sibling, unrelated] = ['a'.repeat(24), ref, 'c'.repeat(24), 'd'.repeat(24), 'e'.repeat(24)];
+  Object.assign(tree.explorer, {
+    sessions: [root, worker, leaf, sibling, unrelated],
+    sessionParents: { [worker]: root, [leaf]: worker, [sibling]: root },
+    sessionNames: { [root]: 'Plan release', [worker]: 'Review <b>agent</b>', [leaf]: 'Nested audit' },
+    rows: [
+      [midnight - 60, 0,  0, 0, 0, 128, 1, 1,  90, 10, 4,  6, 1.25, 2],
+      [midnight + 10, 0,  1, 0, 1,   0, 2, 1,  30, 10, 0, 10, 0.75, 1],
+      [midnight + 20, 0,  1, 1, 2,   0, 2, 1,   5, 15, 0,  5, 0.25, 1],
+      [midnight + 30, 0,  0, 0, 3,   0, 1, 1,   5,  0, 5,  5, 0.50, 1],
+      [asOf - 60,     1, -1, 1, 4,   0, 0, 1, 400,  0, 0,  0, 8, 8],
+    ],
+  });
+  const toggle = id => find('[data-toggle-session="' + id + '"]');
+  const own = id => find('[data-pick-own="' + id + '"]');
+  const checkBranch = async (id, tokens, usd, steps, kind = 'node') => {
+    const row = find('.session-row[data-session-' + kind + '="' + id + '"]');
+    assert.deepEqual(await row.evaluate(el => [Number(el.dataset.tokens), Number(el.dataset.usd),
+      Number(el.dataset.steps)]), [tokens, usd, steps]);
+  };
+  await dashboard(tree);
+  await select({ section: 'sessions', range: 'all' });
+  await sessions(600, 10.75, 5, 2);
+  assert.equal(await find('[data-pick-session]').count(), 2);
+  assert.equal(await toggle(root).getAttribute('aria-expanded'), 'false');
+  await checkBranch(root, 200, 2.75, 4);
+  await toggle(root).click();
+  assert.equal(await toggle(root).getAttribute('aria-expanded'), 'true');
+  await checkBranch(root, 110, 1.25, 1, 'own');
+  await checkBranch(worker, 75, 1, 2);
+  await checkBranch(sibling, 15, 0.5, 1);
+  assert.equal(await pick(leaf).count(), 0);
+  await toggle(worker).click();
+  await checkBranch(worker, 50, 0.75, 1, 'own');
+  await checkBranch(leaf, 25, 0.25, 1);
+  assert.match(await find('#sessionList').textContent(), /Review <b>agent<\/b>/);
+  await own(root).check();
+  await sessions(110, 1.25, 1, 1);
+  await own(root).uncheck();
+  await pick(worker).check();
+  await own(worker).check();
+  await pick(leaf).check();
+  await sessions(75, 1, 2, 1);
+  await pick(root).check();
+  await sessions(200, 2.75, 4, 1);
+  assert.deepEqual(await find('.session-split b').allTextContents(), ['110', '90']);
+  assert.deepEqual(await find('.session-parts b').allTextContents(), ['130', '35', '9', '26']);
+  await fits();
+
+  // Match the narrow desktop layout used by the Windows and Linux bridge.
+  const viewport = page.viewportSize();
+  await page.evaluate(() => document.documentElement.classList.add('desktop'));
+  await page.setViewportSize({ width: 390, height: 760 });
+  await fits();
+  assert.deepEqual(await find('.session-row').evaluateAll(rows =>
+    rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => document.documentElement.classList.remove('desktop'));
+  await click('[data-do=sessionActivity]');
+  assert.equal(await find('[data-entry]').count(), 4);
+  await click('#rail [data-section=overview]');
+  await checkValues(['totalTokens', 'actualUSD', 'steps'], [200, 2.75, 4]);
+  await click('#rail [data-section=sessions]');
+
+  // A second click clears all explicit picks, including hidden descendants and own rows.
+  await toggle(root).click();
+  await checkBulk(2, false);
+  await bulk.click();
+  await sessions(600, 10.75, 5, 2);
+  await checkBulk(2, true);
+  await bulk.click();
+  await checkBulk(2, false);
+  assert.equal(await find('[data-do=onlySessions]').isDisabled(), true);
+  assert.equal(await find('[data-do=clearSession]').count(), 0);
+  await toggle(root).click();
+  assert.equal(await find('#sessionList input:checked').count(), 0);
+  await pick(root).check();
+  await click('[data-range=today]');
+  await sessions(90, 1.5, 3, 1);
+  await find('#account').selectOption('api');
+  await sessions(75, 1, 2, 1);
+  await find('#model').selectOption('Other');
+  await sessions(25, 0.25, 1, 1);
+  await checkBranch(root, 25, 0.25, 1);
+  assert.equal(await own(root).isDisabled(), true);
+  await select({ section: 'sessions', range: 'all' });
+  await search.fill('Review');
+  await sessions(75, 1, 2, 1);
+  await search.fill('codex://threads/' + uuid);
+  await pick(worker).waitFor();
+  await sessions(75, 1, 2, 1);
+  // Clearing a matched branch must preserve a separately selected session.
+  await search.fill('');
+  await pick(unrelated).check();
+  await search.fill('Review');
+  await bulk.click();
+  await sessions(475, 9, 3, 2);
+  await checkBulk(1, true);
+  await bulk.click();
+  await sessions(400, 8, 1, 1);
+  await search.fill('');
+  assert.equal(await pick(unrelated).isChecked(), true);
+  await click('[data-do=clearSession]');
+  await pick(root).check();
+
+  // A new child arrives and the existing dictionary slots move on refresh.
+  const reordered = structuredClone(tree);
+  reordered.explorer.sessions.reverse();
+  for (const row of reordered.explorer.rows) row[4] = 4 - row[4];
+  const arrival = 'f'.repeat(24);
+  reordered.explorer.sessions.push(arrival);
+  reordered.explorer.sessionParents[arrival] = leaf;
+  reordered.explorer.rows.push([asOf, 0, 0, 0, 5, 0, 1, 1, 4, 0, 0, 0, 0.25, 0.5]);
+  await dashboard(reordered);
+  await sessions(204, 3, 5, 1);
+  assert.equal(await pick(root).isChecked(), true);
+  await click('[data-do=clearSession]');
+
+  // Preserve tree attribution when an intermediate thread has no usage record.
+  const gap = structuredClone(tree);
+  gap.explorer.rows.splice(1, 1);
+  gap.explorer.sessions.splice(1, 1);
+  for (const row of gap.explorer.rows) if (row[4] > 1) row[4]--;
+  await dashboard({ ...gap, privacyMode: true });
+  await checkBranch(root, 150, 2, 3);
+  assert.doesNotMatch(await find('#sessionList').innerHTML(), /Plan release|Review|Nested audit/);
+  await sessions(550, 10, 4, 2);
+  // An ancestor with no own rows can still be found by its name and selected.
+  gap.explorer.rows.shift();
+  gap.explorer.sessions.shift();
+  for (const row of gap.explorer.rows) row[4]--;
+  await dashboard(gap);
+  await search.fill('Plan release');
+  await sessions(40, 0.75, 2, 1);
+  await pick(root).check();
+  await search.fill('');
+  await sessions(40, 0.75, 2, 1);
+  await click('[data-do=clearSession]');
+  const cyclic = structuredClone(tree);
+  cyclic.explorer.sessionParents[root] = leaf;
+  cyclic.explorer.sessionParents[sibling] = sibling;
+  await dashboard(cyclic);
+  await checkValues(['sessionTokens', 'sessionUSD', 'sessionSteps'], [600, 10.75, 5]);
+
+  await select({ section: 'sessions', range: 'today' });
 
   // The select-all action spans pages. A search doesn't forget hidden picks.
   const many = fixture();
@@ -222,6 +378,15 @@ async function check(browser, lang, colorScheme) {
   await search.fill('shared');
   await pick('shared123').check();
   await sessions(790, 14.875, 41, 40);
+  await search.fill('extra-');
+  await checkBulk(40, false);
+  await bulk.click();
+  await click('[data-do=next]');
+  await checkBulk(40, true);
+  await bulk.click();
+  await sessions(400, 10, 2, 1);
+  await checkBulk(40, false);
+  assert.equal(await find('#sessionList input:checked').count(), 0);
   await click('[data-do=clearSession]');
   await search.fill('');
   await update();

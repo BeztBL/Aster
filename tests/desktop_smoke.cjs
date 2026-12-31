@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as root:
         def set_enabled(self, value): self.enabled = value
         def close(self): pass
     import release_updates
-    release = dict(enabled=True, current=release_updates.CURRENT_VERSION, version='2.1.1', available=True, checkedAt=100,
+    release = dict(enabled=True, current=release_updates.CURRENT_VERSION, version='2.2.1', available=True, checkedAt=100,
                    notes='Example <b>local notes</b>', dismissed=False, error='')
     def check(action):
         if action in ('enable', 'disable'): release['enabled'] = action == 'enable'

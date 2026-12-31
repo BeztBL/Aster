@@ -813,6 +813,66 @@ def _codex_can_resume(stream, path, identity, size, previous):
     return _codex_anchor(stream, old_size) == cursor.get("anchor")
 
 
+CODEX_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+CODEX_ROLLOUT_SUFFIX = re.compile(rf"(?:(?P<thread>{CODEX_UUID})_)?(?P<part>{CODEX_UUID})$", re.I)
+
+
+def _thread_uuid(value):
+    return value.lower() if isinstance(value, str) and re.fullmatch(CODEX_UUID, value, re.I) else ""
+
+
+def _agent_label(nickname, path):
+    """Allow short agent names and only a terminal task slug from a Codex agent path."""
+    name = nickname.strip() if isinstance(nickname, str) else ""
+    if not re.fullmatch(r"[\w'-]+(?:[ ·][\w'-]+){0,3}", name) or len(name) > 48:
+        name = ""
+    slug = ""
+    if isinstance(path, str) and re.fullmatch(r"/root/(?:[\w-]+/)*[\w-]{1,48}", path):
+        slug = path.rsplit("/", 1)[1]
+    if name.casefold() == slug.casefold():
+        slug = ""
+    label = " · ".join(filter(None, (name, slug)))
+    return "" if re.search(rf"{CODEX_UUID}|[0-9a-f]{{24,}}", label, re.I) else label
+
+
+def _spawn_info(source, nickname=None, path=None):
+    """Return a parent UUID, explicit non-spawn ('') or unknown source (None), plus label."""
+    if isinstance(source, str) and source.lstrip().startswith(("{", '"')):
+        try:
+            source = json.loads(source)
+        except (ValueError, RecursionError):
+            source = None
+    if source in ("vscode", "cli", "exec"):
+        return "", ""
+    agent = source.get("subagent") if isinstance(source, dict) else None
+    if isinstance(agent, dict) and "thread_spawn" not in agent and agent.get("other"):
+        return "", ""
+    spawn = agent.get("thread_spawn") if isinstance(agent, dict) else None
+    if not isinstance(spawn, dict):
+        spawn = {}
+    parent = _thread_uuid(spawn.get("parent_thread_id")) or None
+    label = _agent_label(nickname or spawn.get("agent_nickname"), path or spawn.get("agent_path"))
+    return parent, label
+
+
+def _session_spawn(payload):
+    parent, label = _spawn_info(payload.get("source"), payload.get("agent_nickname"), payload.get("agent_path"))
+    return parent or "", label if parent else ""
+
+
+def _header_spawn(stream):
+    """Upgrade an existing ledger from the first record without replaying token events."""
+    try:
+        header = json.loads(stream.readline(4 * 1024 * 1024))
+    except (ValueError, RecursionError):
+        return "", ""
+    if isinstance(header, dict) and header.get("type") == "session_meta":
+        payload = header.get("payload")
+        if isinstance(payload, dict):
+            return _session_spawn(payload)
+    return "", ""
+
+
 def read_codex_rollout(path, model, mtime, size, previous):
     """Return usage, rollout account and an optional JSON-safe append checkpoint."""
     path = os.fspath(path)
@@ -823,9 +883,9 @@ def read_codex_rollout(path, model, mtime, size, previous):
     if path.endswith(".zst"):
         with open_zstd_text(path) as rollout:
             account = _parse_codex_events(rollout, mtime, steps, state, "")
-        # Compressed rollouts never resume by offset. Keep only the flag that
-        # prevents an inherited DB total from replacing an empty child run.
-        return steps, account, {"inheritedUsage": True} if state["inheritedUsage"] else None
+        # Compressed rollouts never resume by offset.
+        flags = {k: state[k] for k in ("inheritedUsage", "spawnParent", "spawnLabel") if state.get(k)}
+        return steps, account, flags or None
 
     with open(path, "rb") as stream:
         stat = os.fstat(stream.fileno())
@@ -840,13 +900,23 @@ def read_codex_rollout(path, model, mtime, size, previous):
             if cursor.get("hasAccount"):
                 account = codex_account_id(previous.get("codexRolloutAccountId"))
             state = {key: cursor[key] for key in state}
+            if offset:
+                if "spawnParent" in cursor:
+                    state["spawnParent"] = cursor["spawnParent"]
+                    state["spawnLabel"] = cursor.get("spawnLabel", "")
+                elif "codexParentId" in previous:
+                    state["spawnParent"] = previous["codexParentId"]
+                    state["spawnLabel"] = previous.get("codexAgentLabel", "")
+                else:
+                    stream.seek(0)
+                    state["spawnParent"], state["spawnLabel"] = _header_spawn(stream)
 
         stream.seek(offset)
         lines = _codex_complete_lines(stream, size - offset)
         account = _parse_codex_events(lines, mtime, steps, state, account)
         offset = stream.tell()
         cursor = {"version": 3, "file": identity, "offset": offset, "count": len(steps),
-                  "hasAccount": bool(account), **state}
+                  "hasAccount": bool(account), "spawnParent": "", "spawnLabel": "", **state}
         if offset < size:
             # A complete JSON value without a newline still counts. Replay it on
             # the next append, starting with the state before that final line.
@@ -855,6 +925,9 @@ def read_codex_rollout(path, model, mtime, size, previous):
                 raise EOFError("Codex rollout truncated while reading")
             account = _parse_codex_events((tail,), mtime, steps, state, account)
             cursor["inheritedUsage"] = state["inheritedUsage"]
+            if "spawnParent" in state:
+                cursor["spawnParent"] = state["spawnParent"]
+                cursor["spawnLabel"] = state["spawnLabel"]
         cursor["anchor"] = _codex_anchor(stream, size)
         return steps, account, cursor
 
@@ -886,6 +959,9 @@ def _parse_codex_events(lines, mtime, steps, state, account_id):
         if inherited and payload.get("type") != "token_count":
             continue
         if etype == "session_meta":
+            # Never replace the outer header with metadata copied from a parent.
+            if "spawnParent" not in state:
+                state["spawnParent"], state["spawnLabel"] = _session_spawn(payload)
             start = payload.get("subagent_history_start_ordinal")
             if type(start) is int and start > 0 and not payload.get("history_base"):
                 state["historyRemaining"] = start - 1
@@ -982,9 +1058,20 @@ def codex_thread_metadata(home):
                 if "id" not in cols:
                     continue
                 names = ("created_at", "updated_at", "created_at_ms", "updated_at_ms",
-                         "model_provider", "model", "tokens_used", "title", "creator_account_id")
+                         "model_provider", "model", "tokens_used", "title", "creator_account_id",
+                         "source", "agent_nickname", "agent_path")
                 select = ", ".join(name if name in cols else "NULL" for name in names)
                 rows = con.execute(f"SELECT id, {select} FROM threads").fetchall()
+                # Older Codex databases may have neither source nor this table.
+                edges = {}
+                try:
+                    for child, parent in con.execute("SELECT child_thread_id, parent_thread_id FROM thread_spawn_edges"):
+                        child, parent = _thread_uuid(child), _thread_uuid(parent)
+                        if child and parent and child != parent:
+                            # Conflicting claims are insufficient to establish parentage.
+                            edges[child] = parent if edges.get(child, parent) == parent else ""
+                except sqlite3.Error:
+                    pass
             break
         except sqlite3.Error:
             continue
@@ -992,7 +1079,8 @@ def codex_thread_metadata(home):
         return {}
 
     metadata = {}
-    for tid, created, updated, created_ms, updated_ms, provider, model, tokens, title, account in rows:
+    for (tid, created, updated, created_ms, updated_ms, provider, model, tokens, title,
+         account, source, nickname, path) in rows:
         try:
             epoch = float(updated_ms or 0) / 1000 or float(updated or 0)
             epoch = epoch or float(created_ms or 0) / 1000 or float(created or 0)
@@ -1000,8 +1088,12 @@ def codex_thread_metadata(home):
                 continue
             if epoch > 100_000_000_000:
                 epoch /= 1000
-            metadata[str(tid)] = {
+            tid = _thread_uuid(tid) or str(tid)
+            parent, label = _spawn_info(source, nickname, path)
+            metadata[tid] = {
                 "updated": epoch,
+                "parent": edges.get(tid) or parent,
+                "agentLabel": label,
                 "provider": provider_id(provider),
                 "account_id": codex_account_id(account),
                 "model": model or "openai/gpt-6.1-sol",
@@ -1010,11 +1102,44 @@ def codex_thread_metadata(home):
             }
         except (TypeError, ValueError, OverflowError):
             continue
+    # The spawn table can outlive a thread row or an intermediate rollout.
+    for child, parent in edges.items():
+        if parent and child not in metadata:
+            metadata[child] = {"tokens": 0, "updated": 0, "parent": parent}
     return metadata
 
 
-CODEX_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-CODEX_ROLLOUT_SUFFIX = re.compile(rf"(?:(?P<thread>{CODEX_UUID})_)?(?P<part>{CODEX_UUID})$", re.I)
+def _session_ref(app, lid):
+    identity = f"{app}\0{lid}".encode("utf-8", errors="replace")
+    return hashlib.sha256(identity).hexdigest()[:24]
+
+
+def codex_session_parents(convs, refs):
+    """Link visible sessions to their ancestors without adding usage rows."""
+    parents = {}
+    visited = set()
+    for tid in tuple(refs):
+        # Walk each edge at most once. Malformed cycles become independent
+        # roots, while valid children leading into a cycle keep their parent.
+        path = {}
+        while tid not in visited:
+            visited.add(tid)
+            entry = convs.get("codex:" + tid)
+            parent = _thread_uuid(entry.get("codexParentId")) if entry else ""
+            if not parent:
+                break
+            path[tid] = parent
+            if parent in path:
+                while parent in path:
+                    parent = path.pop(parent)
+                break
+            tid = parent
+        for child, parent in path.items():
+            # An ancestor may have no steps, so it need not appear in sessions.
+            if parent not in refs:
+                refs[parent] = _session_ref("codex", "codex:" + parent)
+            parents[refs[child]] = refs[parent]
+    return parents
 
 
 def codex_session_names(refs):
@@ -1094,11 +1219,19 @@ def codex_thread_view(convs, live_ids):
         if any(lid in live_ids for lid in parts):
             live.add(base)
         live.difference_update(lid for lid in parts if lid != base)
+        # Resumed segments can omit the spawn header. Preserve a relationship
+        # from an earlier segment, even if it had no usage of its own.
+        parents = {r["codexParentId"] for r in records if _thread_uuid(r.get("codexParentId"))}
+        parent = next(iter(parents)) if len(parents) == 1 else ""
+        label = next((r["codexAgentLabel"] for r in records if r.get("codexAgentLabel")), "")
+        lineage = {"codexParentId": parent, "codexAgentLabel": label}
         # A DB total may cover several parts. Never add it to logged usage.
         detailed = [r for r in records if r["steps"] and r["steps"][0]["k"] != "sqlite"]
         if not detailed:
             if base in convs and not any((r.get("codexCursor") or {}).get("inheritedUsage") for r in records):
-                result[base] = convs[base]
+                result[base] = dict(convs[base], **lineage)
+            elif parent:
+                result[base] = {"app": "codex", "id": base, "steps": [], **lineage}
             continue
         latest = max(detailed, key=lambda r: r["mtime"])
         steps = []
@@ -1107,7 +1240,7 @@ def codex_thread_view(convs, live_ids):
             for step in record["steps"]:
                 steps.append(dict(step, codexLocal=local, codexAccountId=step.get("codexAccountId", record.get("codexAccountId", "")),
                                   codexProvider=step.get("codexProvider", record.get("codexProvider", ""))))
-        result[base] = dict(latest, id=base, steps=steps)
+        result[base] = dict(latest, id=base, steps=steps, **lineage)
     return result, live
 
 
@@ -1162,6 +1295,16 @@ def sync_codex_entries(ledger_convs, live_ids):
                 rollout_account = prev.get("codexRolloutAccountId", "")
                 cursor = prev.get("codexCursor")
                 has_step_providers = prev.get("codexHasStepProviders", False)
+                parent = prev.get("codexParentId")
+                label = prev.get("codexAgentLabel")
+                if parent is None and tmeta.get("parent") is None:
+                    # An explicit DB source also settles negative lookups.
+                    # Avoid starting a decoder per archive on first upgrade.
+                    try:
+                        with (open_zstd_text(path) if path.endswith(".zst") else open(path, "rb")) as stream:
+                            parent, label = _header_spawn(stream)
+                    except (OSError, EOFError, ValueError, RuntimeError):
+                        continue
             else:
                 try:
                     steps, rollout_account, cursor = read_codex_rollout(
@@ -1174,6 +1317,8 @@ def sync_codex_entries(ledger_convs, live_ids):
                 except (OSError, EOFError, ValueError, RuntimeError):
                     continue
                 has_step_providers = any("codexProvider" in step for step in steps)
+                parent = (cursor or {}).get("spawnParent")
+                label = (cursor or {}).get("spawnLabel")
             inherited = (cursor or {}).get("inheritedUsage", False)
             if not steps and prev.get("steps") and not inherited:
                 # Preserve previously read totals while the session file is being written.
@@ -1193,6 +1338,8 @@ def sync_codex_entries(ledger_convs, live_ids):
                 "codexRolloutAccountId": rollout_account,
                 "codexHasStepProviders": has_step_providers,
                 "codexMetaVersion": CODEX_ACCOUNT_META_VERSION,
+                "codexParentId": parent or tmeta.get("parent") or "",
+                "codexAgentLabel": label or tmeta.get("agentLabel", ""),
                 **({"codexThreadId": tid} if tid != part else {}),
                 **({"codexCursor": cursor} if cursor else {}),
                 "steps": steps,
@@ -1202,6 +1349,24 @@ def sync_codex_entries(ledger_convs, live_ids):
                 changed = True
             if steps or inherited:
                 break
+
+    # Fill in old records from SQLite after log rotation. Keep zero-usage
+    # intermediates so grandchildren can still reach their original task.
+    for tid, tmeta in all_metadata.items():
+        parent = tmeta.get("parent")
+        if not parent or parent == tid:
+            continue
+        lid = f"codex:{tid}"
+        record = ledger_convs.get(lid)
+        if not record:
+            record = ledger_convs[lid] = {"app": "codex", "id": lid, "steps": [], "codexParentId": parent}
+            changed = True
+        elif not record.get("codexParentId"):
+            record["codexParentId"] = parent
+            changed = True
+        if not record.get("codexAgentLabel") and tmeta.get("agentLabel"):
+            record["codexAgentLabel"] = tmeta["agentLabel"]
+            changed = True
 
     # An inherited-only child has no usage of its own. Its DB total can
     # include the copied history, even after the rollout has been removed.
@@ -1232,6 +1397,8 @@ def sync_codex_entries(ledger_convs, live_ids):
             "codexAccountId": tmeta["account_id"],
             "codexProvider": tmeta["provider"],
             "codexMetaVersion": CODEX_ACCOUNT_META_VERSION,
+            "codexParentId": tmeta.get("parent") or prev.get("codexParentId", ""),
+            "codexAgentLabel": tmeta.get("agentLabel") or prev.get("codexAgentLabel", ""),
             "steps": [{"k": "sqlite", "t": epoch, "m": tmeta["model"],
                        "in": uncached, "cr": cached, "cw": 0, "out": total - cached - uncached}],
         }
@@ -2093,10 +2260,9 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                 # Positions may shift on refresh. A stable opaque reference lets
                 # the dashboard keep the selected conversation across snapshots.
                 conversation_index = len(explorer_sessions)
-                identity = f"{app}\0{lid}".encode("utf-8", errors="replace")
-                ref = hashlib.sha256(identity).hexdigest()[:24]
+                ref = _session_ref(app, lid)
                 explorer_sessions.append(ref)
-                if not privacy and app == "codex" and re.fullmatch(rf"codex:{CODEX_UUID}", lid, re.I):
+                if app == "codex" and re.fullmatch(rf"codex:{CODEX_UUID}", lid, re.I):
                     codex_refs[lid[6:].lower()] = ref
 
         c_in = c_cr = c_cw = c_out = c_steps = 0
@@ -2490,7 +2656,16 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
             "rows": explorer_rows,
         }
         if codex_refs:
+            parents = codex_session_parents(ledger_convs, codex_refs)
+            if parents:
+                explorer["sessionParents"] = parents
+        if codex_refs and not privacy:
             names = codex_session_names(codex_refs)
+            for tid, ref in codex_refs.items():
+                if ref in parents and ref not in names:
+                    label = ledger_convs.get("codex:" + tid, {}).get("codexAgentLabel")
+                    if label:
+                        names[ref] = label
             if names:
                 explorer["sessionNames"] = names
     return {
