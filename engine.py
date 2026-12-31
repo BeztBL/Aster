@@ -1017,6 +1017,40 @@ CODEX_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 CODEX_ROLLOUT_SUFFIX = re.compile(rf"(?:(?P<thread>{CODEX_UUID})_)?(?P<part>{CODEX_UUID})$", re.I)
 
 
+def codex_session_names(refs):
+    """Read only indexed names for visible threads, never ledger titles or prompts."""
+    names = {}
+    # The index is append-only. Later names win within a home, and the first
+    # configured home takes precedence when a thread exists in several homes.
+    for home in reversed(codex_homes()):
+        path = home / "session_index.jsonl"
+        try:
+            if not path.is_file():
+                continue
+            with path.open("rb") as stream:
+                for line in stream:
+                    try:
+                        record = json.loads(line)
+                    except (ValueError, RecursionError):
+                        continue
+                    if not isinstance(record, dict):
+                        continue
+                    tid, name = record.get("id"), record.get("thread_name")
+                    if not isinstance(tid, str) or not isinstance(name, str):
+                        continue
+                    ref = refs.get(tid.lower())
+                    if not ref:
+                        continue
+                    label = " ".join(name.split())[:96]
+                    if not label or re.search(CODEX_UUID, label, re.I):
+                        names.pop(ref, None)
+                    elif not re.search(r"[\x00-\x1f\ud800-\udfff]", label):
+                        names[ref] = label
+        except OSError:
+            continue
+    return names
+
+
 def codex_rollout_ids(filename):
     """A resumed thread can span <thread>.jsonl and <thread>_<part>.jsonl."""
     stem = filename.removesuffix(".zst").removesuffix(".jsonl")
@@ -2032,6 +2066,7 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
         explorer_models = {}
         explorer_rows = []
         explorer_sessions = []
+        codex_refs = {}
     counts_by_app = {k: 0 for k in APP_LABELS}
     archived_count = 0
 
@@ -2059,7 +2094,10 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
                 # the dashboard keep the selected conversation across snapshots.
                 conversation_index = len(explorer_sessions)
                 identity = f"{app}\0{lid}".encode("utf-8", errors="replace")
-                explorer_sessions.append(hashlib.sha256(identity).hexdigest()[:24])
+                ref = hashlib.sha256(identity).hexdigest()[:24]
+                explorer_sessions.append(ref)
+                if not privacy and app == "codex" and re.fullmatch(rf"codex:{CODEX_UUID}", lid, re.I):
+                    codex_refs[lid[6:].lower()] = ref
 
         c_in = c_cr = c_cw = c_out = c_steps = 0
         c_act = c_unc = 0.0
@@ -2451,6 +2489,10 @@ def build_payload(resolver, price_snapshot, now_local, ledger_convs, live_ids,
             "proofs": list(EXPLORER_PROOFS),
             "rows": explorer_rows,
         }
+        if codex_refs:
+            names = codex_session_names(codex_refs)
+            if names:
+                explorer["sessionNames"] = names
     return {
         "asOf": now_epoch,
         "totalFrom": total_from,

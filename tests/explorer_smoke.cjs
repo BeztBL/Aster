@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
+const { createHash } = require('node:crypto');
 
 const explorerURL = pathToFileURL(path.resolve(__dirname, '..', 'explorer.html')).href;
 const asOf = Date.parse('2026-12-15T10:57:47Z') / 1000;
@@ -58,9 +59,10 @@ async function check(browser, lang, colorScheme) {
   const find = selector => page.locator(selector);
   const click = selector => find(selector).click();
   const select = selection => page.evaluate(s => window.applySelection(s), selection);
-  const update = totalFrom => page.evaluate(({ data, lang }) => {
+  const dashboard = data => page.evaluate(({ data, lang }) => {
     window.updateDashboard(data, 'compact_month', false, false, 'all', lang);
-  }, { data: fixture(totalFrom), lang });
+  }, { data, lang });
+  const update = totalFrom => dashboard(fixture(totalFrom));
   const saved = () => page.evaluate(() => window.outbox.filter(m => m.action === 'setPreferences').at(-1).value);
   const checkTheme = async target => {
     const root = target.locator('html');
@@ -68,11 +70,13 @@ async function check(browser, lang, colorScheme) {
     assert.equal(await root.evaluate(el => getComputedStyle(el).colorScheme), 'dark');
     assert.equal(await target.locator('button[data-palette]').count(), 0);
   };
-  const stats = async (...expected) => {
-    const actual = await Promise.all(['totalTokens', 'actualUSD', 'steps', 'conversations']
-      .map(async id => Number(await find('#' + id).getAttribute('data-value'))));
+  const checkValues = async (ids, expected) => {
+    const actual = await Promise.all(ids
+      .map(async id => Number(await find('#' + id).getAttribute('data-value') ?? NaN)));
     assert.deepEqual(actual, expected);
   };
+  const stats = (...values) => checkValues(['totalTokens', 'actualUSD', 'steps', 'conversations'], values);
+  const sessions = (...values) => checkValues(['sessionTokens', 'sessionUSD', 'sessionSteps', 'sessionCount'], values);
   const fits = async () => {
     const overflow = await find('html,#main,#page,.panel,.numbers,.title,.entry,.moneygrid').evaluateAll(elements =>
       elements.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className));
@@ -117,6 +121,110 @@ async function check(browser, lang, colorScheme) {
   await select({ range: 'custom', from: '2026-12-14', to: '2026-12-14' });
   await stats(100, 1, 1, 1);
 
+  await click('#rail [data-section=sessions]');
+  await sessions(100, 1, 1, 1);
+  await select({ section: 'sessions', scope: 'all', range: 'today' });
+  await sessions(650, 15, 4, 3);
+  const pick = id => find('[data-pick-session="' + id + '"]');
+  await pick('shared123').check();
+  await sessions(400, 10, 2, 1); // Two models and two accounts, one session.
+  await pick('claude789').check();
+  await sessions(600, 14, 3, 2);
+  await pick('claude789').uncheck();
+  await find('#sessionSearch').fill('single456');
+  assert.equal(await find('[data-pick-session]').count(), 1);
+  await sessions(400, 10, 2, 1);
+  await click('[data-do=selectSessions]');
+  await sessions(450, 11, 3, 2);
+  await find('#sessionSearch').fill('');
+  await click('[data-do=onlySessions]');
+  assert.equal(await find('[data-pick-session]').count(), 2);
+  await click('[data-do=onlySessions]');
+  await click('#rail [data-scope=claude]');
+  await sessions(0, 0, 0, 0);
+  await click('#rail [data-scope=all]');
+  await sessions(450, 11, 3, 2);
+  await fits();
+  await click('[data-do=sessionActivity]');
+  assert.equal(await find('[data-entry]').count(), 3);
+  await click('#rail [data-section=overview]');
+  await stats(450, 11, 3, 2);
+  await click('#rail [data-section=sessions]');
+  await pick('single456').uncheck();
+  await find('#model').selectOption('Other');
+  await sessions(300, 8, 1, 1);
+  await find('#model').selectOption('');
+  await page.evaluate(() => document.activeElement.blur());
+
+  // A new scan can reuse a dictionary slot or even the displayed ID prefix.
+  const fresh = fixture();
+  fresh.explorer.sessions.reverse();
+  for (const row of fresh.explorer.rows) row[4] = 2 - row[4];
+  await dashboard(fresh);
+  await sessions(400, 10, 2, 1);
+  assert.equal(await pick('shared123').isChecked(), true);
+  fresh.explorer.sessions[2] = 'shared999';
+  await dashboard(fresh);
+  await sessions(0, 0, 0, 0);
+  await click('[data-do=clearSession]');
+  await sessions(650, 15, 4, 3);
+
+  // Unassigned usage is excluded. Unpriced steps count towards tokens only.
+  fresh.explorer.rows.push([asOf, 0, -1, 1, -1, 0, 0, 1, 1000, 0, 0, 0, 20, 20]);
+  const unpriced = fresh.explorer.rows[2];
+  unpriced[5] |= 8;
+  unpriced[12] = unpriced[13] = 0;
+  await dashboard(fresh);
+  await sessions(650, 14, 4, 3);
+  assert.match(await find('#sessionUSD').textContent(), /\*/);
+  await pick('single456').check();
+  await sessions(50, 0, 1, 1);
+  assert.equal((await find('#sessionUSD').textContent()).trim(), '—');
+  await click('[data-do=clearSession]');
+
+  const named = fixture(), uuid = '019aaaaa-ffff-7123-8cde-123456abcdef';
+  const ref = createHash('sha256').update('codex\0codex:' + uuid).digest('hex').slice(0, 24);
+  named.explorer.sessions[0] = ref;
+  named.explorer.sessionNames = { [ref]: 'Demo <b>thread</b>' };
+  await dashboard(named);
+  const search = find('#sessionSearch');
+  await search.fill('DEMO');
+  await sessions(400, 10, 2, 1);
+  assert.equal(await find('.session-name strong').textContent(), 'Demo <b>thread</b>');
+  await search.fill('codex://threads/' + uuid);
+  await pick(ref).waitFor();
+  await pick(ref).check();
+  await sessions(400, 10, 2, 1);
+  await search.fill('demo');
+  await find('#sessionOrder').focus();
+  await dashboard({ ...named, privacyMode: true });
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await pick(ref).isChecked(), true);
+  assert.doesNotMatch(await find('#sessionList').innerHTML(), /Demo/);
+  await search.fill('demo');
+  assert.equal(await find('.session-name').count(), 0);
+  await search.fill('');
+  await click('[data-do=clearSession]');
+
+  // The select-all action spans pages. A search doesn't forget hidden picks.
+  const many = fixture();
+  for (let i = 0; i < 40; i++) {
+    const slot = many.explorer.sessions.push('extra-' + i) - 1;
+    many.explorer.rows.push([asOf, 0, 0, 0, slot, 0, 1, 1, 1, 2, 3, 4, 0.125, 0.25]);
+  }
+  await dashboard(many);
+  await search.fill('extra-');
+  await click('[data-do=selectSessions]');
+  await sessions(400, 5, 40, 40);
+  await click('[data-do=next]');
+  await find('[data-pick-session]').first().uncheck();
+  await sessions(390, 4.875, 39, 39);
+  await search.fill('shared');
+  await pick('shared123').check();
+  await sessions(790, 14.875, 41, 40);
+  await click('[data-do=clearSession]');
+  await search.fill('');
+  await update();
   await click('#rail [data-section=settings]');
   const preview = page.frameLocator('#preview');
   await preview.locator('body.ready').waitFor();

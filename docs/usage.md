@@ -8,6 +8,31 @@
 
 Choose **Open full dashboard** in the compact window to keep your platform, account and time range. **If the dashboard is empty**, select **All platforms** and **All time** and clear any account or model filters. If records are still missing, check the sources below or see [troubleshooting](installation.md#troubleshooting).
 
+### How do I start Aster at sign-in and show the Windows widget?
+
+Open **Preferences → Popover** or the small panel’s gear menu. Both switches are off by default.
+
+- **Start at sign-in** launches the tray service when you sign in to Windows. It leaves the main dashboard closed.
+- **Floating window** pins today’s tokens across all platforms and the active subscription’s remaining 5h quota above other windows. Drag to move or click to open the dashboard. Expired or unavailable quota shows a dash. The widget requires Python’s Tcl/Tk component.
+
+Turn on both to restore the widget and its position at sign-in. Closing the widget keeps the tray service running. Right-click the tray icon to show the widget again.
+
+### Where can I find updates?
+
+Open **Preferences → System → Updates** to check manually, read release notes or turn off automatic checks. While running, supported Aster versions check GitHub for stable releases about every six hours by default. Both dashboards show a notice when an update is available. Windows also requests a tray notification. **Skip release** silences automatic notices for that version only.
+
+**Download on GitHub** opens the matching release page. Aster never installs software or restarts itself for an update. Users of the 2.0.1 release and earlier need to upgrade manually once to receive future notices.
+
+### How much did one session or a group of sessions use?
+
+Choose **Sessions** in the full dashboard and set a time range. For the entire history of a session, choose **All time** and clear the account and model filters. Switching accounts or models within a session does not split it.
+
+- Search by name, panel ID, model or account, or paste a Codex thread link. Names come from the local Codex `session_index.jsonl` index. In privacy mode or without a name, use the platform, anonymous ID and activity time to identify a session.
+- Check one row for its totals or several to combine them. **Select all** adds matches across all pages. Searches preserve earlier selections. Use **Selected only** to review them, or **Clear selection** to see totals for all matches again.
+- The summary shows tokens, input, cache reads and writes, output, steps and estimated API value within the current filters. Choose **View activity** to inspect individual records, or **Overview** for trends across the selected sessions.
+
+Unpriced steps contribute tokens only. Records without session IDs, including xAI billing imports and Codex profile top-ups, appear separately and are excluded from session totals.
+
 ### How do I investigate a spike?
 
 This example uses sample data to find the busiest day of the week for Codex and see which tasks drove the spike.
@@ -103,4 +128,4 @@ Before launch, set `"privacyMode": true` in `pricing.json` in the data directory
 
 Select **Full ledger** in the sidebar of the full dashboard to generate an HTML report. macOS opens the generated file. On Windows and Linux, the report opens in a new tab or downloads. Check its contents before sharing.
 
-**Close the account editor and switch confirmation before taking screenshots.** Both can still show account or endpoint details. Credentials and recovery copies are stored locally. Keep account files, raw logs and backups private. Aster fetches public prices by default. `AI_USAGE_HUB_OFFLINE=1` disables price downloads only. Sign-in and quota refresh can still connect to account services. See [security and storage](../SECURITY.md).
+**Close the account editor and switch confirmation before taking screenshots.** Both can still show account or endpoint details. Credentials and recovery copies are stored locally. Keep account files, raw logs and backups private. Aster checks public prices and stable releases by default. `AI_USAGE_HUB_OFFLINE=1` disables price downloads and release checks. Sign-in and quota refresh can still connect to account services. See [security and storage](../SECURITY.md).

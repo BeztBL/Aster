@@ -43,9 +43,27 @@ with tempfile.TemporaryDirectory() as root:
     desktop_codex.codex_executable = lambda: "stub"
     desktop_codex._quota = lambda executable, raw, proxy: ({"planType": "plus"}, raw)
     app.engine.compute_payload = usage
-    app.is_autostart_enabled = lambda: False
+    # Keep both native preferences inside this temporary profile.
+    app.AUTOSTART = Path(root) / "autostart"
+    app.is_autostart_enabled = app.AUTOSTART.is_file
+    app.set_windows_autostart = lambda enabled: app.AUTOSTART.touch() if enabled else app.AUTOSTART.unlink(missing_ok=True)
+    class Panel:
+        enabled = False
+        def observe(self, payload): pass
+        def set_enabled(self, value): self.enabled = value
+        def close(self): pass
+    import release_updates
+    release = dict(enabled=True, current=release_updates.CURRENT_VERSION, version='2.1.1', available=True, checkedAt=100,
+                   notes='Example <b>local notes</b>', dismissed=False, error='')
+    def check(action):
+        if action in ('enable', 'disable'): release['enabled'] = action == 'enable'
+        if action in ('dismiss', 'check'): release['dismissed'] = action == 'dismiss'
+        return dict(release)
+    release_updates.run = check
     app.open_dashboard_url = lambda url, *args, **kwargs: print(url)
     with app.Dashboard() as host:
+        host.panel = Panel()
+        host.check_update('poll')
         threading.Thread(target=host.serve_forever, daemon=True).start()
         print(f"http://127.0.0.1:{host.server_port}/#key={host.token}")
         for command in sys.stdin:
@@ -247,7 +265,20 @@ async function check(browser) {
       assert(response.ok());
       return response.json();
     }
+    await compact.click('#releaseBanner [data-release=notes]');
+    assert.equal(await compact.textContent('#releaseNotes .release-text'), 'Example <b>local notes</b>');
+    assert.equal(await compact.locator('#releaseNotes b').count(), 0);
+    await compact.click('#releaseNotes [data-release=close]');
+    await compact.click('#releaseBanner [data-release=dismiss]');
+    await compact.locator('#releaseBanner').waitFor({state:'hidden'});
     await open('#personalize');
+    for (const toggle of ['launchAtLogin','floatingWindow']) {
+      const selector = '[data-toggle="' + toggle + '"]';
+      await full.click(selector);
+      await full.locator(selector + '[aria-checked=true]:enabled').waitFor();
+      const id = toggle === 'launchAtLogin' ? '#launchToggle' : '#floatingToggle';
+      await compact.locator(id + ':checked').waitFor({state:'attached'});
+    }
     const preview = full.frameLocator('#preview');
     await preview.locator('body.ready').waitFor();
     assert.equal(await preview.locator('#asterIdentity').count(), 0);
@@ -260,6 +291,14 @@ async function check(browser) {
       await view.locator('#heroTokens[title="100"]').waitFor();
     }
     await full.click('[data-tab=system]');
+    await full.click('#releaseSettings [data-release=check]');
+    await full.locator('#releaseBanner').waitFor();
+    await full.click('#releaseSettings [data-release=auto]');
+    await full.locator('#releaseSettings [data-release=auto][aria-checked=false]:enabled').waitFor();
+    await full.locator('#releaseBanner').waitFor({state:'hidden'});
+    await full.click('#releaseSettings [data-release=notes]');
+    await full.locator('#releaseNotes[open]').waitFor();
+    await full.click('#releaseNotes [data-release=close]');
     assert.equal(await full.locator('#barScope,#barStyle,[data-toggle=showInDock]').count(), 0);
     await save(() => full.selectOption('#lang', 'en'));
     await full.locator('html[lang=en]').waitFor();
@@ -279,6 +318,18 @@ async function check(browser) {
     assert.equal(await full.textContent('h1'), 'Overview');
     assert.equal(await full.getAttribute('[data-range="7d"]', 'aria-pressed'), 'true');
     assert.equal(await full.getAttribute('#totalTokens', 'data-value'), '100');
+    // On a 4K display the full panel fills the usable canvas and preserves chart coordinates.
+    await full.setViewportSize({ width:3840, height:2160 });
+    await full.waitForFunction(() => document.getElementById('page').getBoundingClientRect().width > 3000);
+    assert(await full.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await full.click('#rail [data-section=sessions]');
+    await full.setViewportSize({ width:1160, height:800 });
+    await full.locator('[data-pick-session="fixture"]').check();
+    assert.equal(await full.getAttribute('#sessionTokens', 'data-value'), '100');
+    await full.click('[data-range=all]');
+    assert.equal(await full.getAttribute('#sessionTokens', 'data-value'), '150');
+    await full.click('[data-do=sessionActivity]');
+    assert.equal(await full.locator('[data-entry]').count(), 2);
     await full.locator('#asterIdentity .as-name').getByText('Lab').waitFor();
     await manage(full);
     await action(full, 'restore');

@@ -106,6 +106,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 @property (assign, nonatomic) BOOL accountPushScheduled;
 @property (assign, nonatomic) BOOL compactAccountPicker;
 @property (assign, nonatomic) BOOL explorerAccountPicker;
+@property (strong, nonatomic) dispatch_queue_t updateQueue;
+@property (copy, nonatomic) NSDictionary *updateInfo;
+@property (assign, nonatomic) NSTimeInterval nextUpdatePoll;
 #endif
 @end
 
@@ -195,6 +198,8 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     [self.accounts startWithChangeHandler:^(NSString *json) {
         [weakSelf acceptAccountSnapshot:json];
     }];
+    self.updateQueue = dispatch_queue_create("io.github.aster.release-updates", DISPATCH_QUEUE_SERIAL);
+    [self pollReleaseUpdates];
 #endif
     NSArray *arguments = NSProcessInfo.processInfo.arguments;
     if ([arguments containsObject:@"--explore"]) {
@@ -272,6 +277,74 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
                       inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
+- (void)publishReleaseToView:(WKWebView *)view {
+    if (!view || !self.updateInfo || !(view == self.webView ? self.pageLoaded : self.explorerLoaded)) return;
+    [view callAsyncJavaScript:@"window.AsterUpdates?.update(info)" arguments:@{@"info": self.updateInfo}
+                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+- (NSString *)availableReleaseVersion {
+    NSString *version = self.updateInfo[@"version"];
+    if (![self.updateInfo[@"available"] isEqual:@YES] || ![version isKindOfClass:NSString.class]) return nil;
+    // Match the numeric stable-tag grammar used by release_updates.py.
+    NSPredicate *valid = [NSPredicate predicateWithFormat:@"SELF MATCHES %@",
+        @"(?:0|[1-9][0-9]{0,8})(?:[.](?:0|[1-9][0-9]{0,8})){2}"];
+    return [valid evaluateWithObject:version] ? version : nil;
+}
+
+- (void)pollReleaseUpdates {
+    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    if (now < self.nextUpdatePoll || [self.updateInfo[@"enabled"] isEqual:@NO]) return;
+    self.nextUpdatePoll = now + 3600;
+    [self runReleaseAction:@"poll"];
+}
+
+- (void)runReleaseAction:(NSString *)action {
+    // Serialize preference writes with release checks, independently of usage
+    // scans, account refreshes and the main thread.
+    NSString *script = [self.resDir stringByAppendingPathComponent:@"release_updates.py"];
+    NSString *directory = self.dataDir;
+    dispatch_async(self.updateQueue, ^{
+        NSTask *task = [NSTask new];
+        task.executableURL = [self engineInterpreterURL];
+        task.arguments = @[@"-B", script, action];
+        NSMutableDictionary *env = [NSProcessInfo.processInfo.environment mutableCopy];
+        env[@"AI_USAGE_HUB_DATA_DIR"] = directory;
+        if (!env[@"SSL_CERT_FILE"] && [[NSFileManager defaultManager] fileExistsAtPath:@"/etc/ssl/cert.pem"]) {
+            env[@"SSL_CERT_FILE"] = @"/etc/ssl/cert.pem";
+        }
+        task.environment = env;
+        NSPipe *pipe = [NSPipe pipe];
+        task.standardOutput = pipe;
+        task.standardError = NSFileHandle.fileHandleWithNullDevice;
+        NSDictionary *result = nil;
+        if ([task launchAndReturnError:nil]) {
+            NSData *output = [pipe.fileHandleForReading readDataToEndOfFile];
+            [task waitUntilExit];
+            id info = output.length ? [NSJSONSerialization JSONObjectWithData:output options:0 error:nil] : nil;
+            if ([info isKindOfClass:NSDictionary.class] && [info[@"enabled"] isKindOfClass:NSNumber.class]) {
+                result = info;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (result) {
+                self.updateInfo = result;
+            } else {
+                NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+                NSMutableDictionary *fallback = [self.updateInfo mutableCopy] ?: [@{
+                    @"current": version ?: @"", @"enabled": @YES, @"available": @NO, @"version": @"",
+                    @"notes": @"", @"dismissed": @NO, @"checkedAt": @0
+                } mutableCopy];
+                fallback[@"error"] = @"unavailable";
+                self.updateInfo = fallback;
+            }
+            [self publishReleaseToView:self.webView];
+            [self publishReleaseToView:self.explorerWebView];
+            [self updateMenuBarTitle];
+        });
+    });
+}
+
 // Only the two bundled documents and the compact preview may navigate.
 // In particular, a document reached through a link must never inherit an
 // account-management bridge.
@@ -299,6 +372,7 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 - (void)timerTick {
 #if ASTER_ACCOUNTS
     [self pollAccountQuotasOnOpen:NO];
+    [self pollReleaseUpdates];
 #endif
     [self refreshDataWithSync:NO];
 }
@@ -771,6 +845,10 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
         parts = [parts arrayByAddingObject:@{@"percentage": @YES, @"value": value}];
         txt = [txt stringByAppendingFormat:@" · Codex %@", value];
     }
+    NSString *version = [self availableReleaseVersion];
+    if (version && [self.updateInfo[@"enabled"] isEqual:@YES] && ![self.updateInfo[@"dismissed"] isEqual:@YES]) {
+        txt = [txt stringByAppendingFormat:isEn ? @" · Update available: v%@" : @" · 有新版本 v%@", version];
+    }
 #endif
     button.toolTip = [NSString stringWithFormat:@"%@ · %@", appTitle, txt];
     if (self.compactStatusItem || [self.barStyle isEqualToString:@"icon_only"]) {
@@ -803,7 +881,13 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
 - (void)pushToView:(WKWebView *)view {
     BOOL explorer = view == self.explorerWebView;
     NSString *json = explorer ? self.explorerJSON : self.dashboardJSON;
-    if (!view || !json || !(explorer ? self.explorerLoaded : self.pageLoaded)) return;
+    if (!view || !(explorer ? self.explorerLoaded : self.pageLoaded)) return;
+    if (!json) {
+#if ASTER_ACCOUNTS
+        [self publishReleaseToView:view];
+#endif
+        return;
+    }
     NSArray *settings = @[
         self.barStyle ?: @"compact_month",
         @(self.showInDock),
@@ -818,6 +902,9 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
                                "if (selection) window.applySelection(selection);"
         arguments:@{@"json": json, @"settings": settings, @"selection": selection ?: NSNull.null}
         inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+#if ASTER_ACCOUNTS
+    [self publishReleaseToView:view];
+#endif
 }
 
 - (void)openXaiCSVFromExplorer:(BOOL)fromExplorer {
@@ -910,11 +997,23 @@ static NSAttributedString *AUHMenuBarTitle(NSArray<NSDictionary *> *parts) {
     if (![action isKindOfClass:NSString.class]) return;
 
 #if ASTER_ACCOUNTS
-    if ([action hasPrefix:@"account"]) {
+    if ([action hasPrefix:@"account"] || [action isEqualToString:@"releaseUpdate"]) {
         NSURL *document = message.webView.URL;
         NSString *file = fromExplorer ? @"explorer.html" : @"dashboard.html";
         if (!document.isFileURL || ![document.path isEqualToString:[self.resDir stringByAppendingPathComponent:file]]) return;
-        if ([action isEqualToString:@"accountPicker"]) {
+        if ([action isEqualToString:@"releaseUpdate"]) {
+            NSString *request = body[@"value"];
+            if (![request isKindOfClass:NSString.class]) return;
+            if ([request isEqualToString:@"open"]) {
+                NSString *version = [self availableReleaseVersion];
+                if (version) {
+                    NSString *url = [@"https://github.com/BeztBL/Aster/releases/tag/v" stringByAppendingString:version];
+                    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:url]];
+                }
+            } else if ([@[@"check", @"enable", @"disable", @"dismiss"] containsObject:request]) {
+                [self runReleaseAction:request];
+            }
+        } else if ([action isEqualToString:@"accountPicker"]) {
             if (![body[@"value"] isKindOfClass:NSNumber.class]) return;
             BOOL shown = [body[@"value"] boolValue];
             if (fromExplorer) self.explorerAccountPicker = shown;

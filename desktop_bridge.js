@@ -92,6 +92,7 @@
     const { preferences, lang } = payload.desktopPreferences || {};
     window.AUH_PREFS = preferences || {};
     window.updateDashboard(payload, null, false, false, 'all', lang || locale());
+    if (payload.releaseUpdate) window.AsterUpdates?.update(payload.releaseUpdate);
   }
   async function refresh(force = false) {
     const path = explorer ? '/api/explorer' : '/api/usage';
@@ -185,6 +186,15 @@
     if (action === 'openXaiEvents') return download(true, '#xai-events');
     if (action === 'openPricing') return download(false);
     if (action === 'importXaiCsv') return importCsv();
+    if (action === 'releaseUpdate') {
+      // A release lookup should never block usage, quota or account actions.
+      return request('/api/release-update', 'POST', JSON.stringify(value))
+        .then(response => response.json()).then(info => {
+          if (current) current.releaseUpdate = info;
+          window.AsterUpdates?.update(info);
+          channel?.postMessage('refresh');
+        }).catch(() => window.AsterUpdates?.failed());
+    }
     if (action === 'setLang') return run(() => save({ lang: value }));
     if (action === 'setPreferences') {
       const preferences = JSON.parse(JSON.stringify(value));
@@ -197,15 +207,18 @@
         channel?.postMessage('refresh');
       } else if (action === 'openExplorer') {
         await request('/api/open-explorer', 'POST', JSON.stringify(value));
-      } else if (action === 'setLaunchAtLogin') {
+      } else if (action === 'setLaunchAtLogin' || action === 'setFloatingWindow') {
+        const widget = action === 'setFloatingWindow';
         try {
-          await request('/api/autostart', 'POST', JSON.stringify(Boolean(value)));
+          const result = await request(widget ? '/api/floating-window' : '/api/autostart', 'POST', JSON.stringify(Boolean(value)));
+          current[widget ? 'floatingWindow' : 'launchAtLogin'] = (await result.json()).enabled;
           channel?.postMessage('refresh');
-        } catch (err) {
+        } catch {
+          throw new Error(widget ? t('悬浮窗设置失败，请检查 Python 的 Tcl/Tk 组件。', 'Cannot change the floating window. Check Python Tcl/Tk.') :
+            t('无法修改开机自启，请检查启动目录权限。', 'Cannot change startup settings. Check the Startup folder permissions.'));
+        } finally {
           display(current);
-          throw err;
         }
-        await refresh();
       } else if (action === 'quit') {
         await request('/api/quit', 'POST');
         channel?.postMessage('quit');

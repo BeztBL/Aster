@@ -97,6 +97,39 @@ class ExplorerTests(unittest.TestCase):
             self.assertEqual(times[0], self.ep - 150 * 86400)
             self.assertTrue(detail["rows"][0][5] & 128)
 
+    def test_codex_names_match_visible_sessions_without_raw_ids(self):
+        tid = "019aaaaa-ffff-7123-8cde-123456abcdef"
+        other = "019bbbbb-ffff-7123-8cde-123456abcdef"
+        entries = {
+            f"codex:{tid}": {"title": "private prompt", "steps": [self.step(0)]},
+            f"claude:{other}": {"steps": [self.step(1)]},
+        }
+        with tempfile.TemporaryDirectory() as td, patch.object(engine, "codex_homes", return_value=[Path(td)]):
+            detail = self.payload(entries)["explorer"]
+            self.assertNotIn("sessionNames", detail)
+            ref = detail["sessions"][detail["rows"][-1][4]]
+            index = Path(td, "session_index.jsonl")
+            records = [{"id": other, "thread_name": "wrong platform"},
+                       {"id": tid, "title": "private raw title"}, {"id": [], "thread_name": "invalid"}, []]
+            index.write_bytes(b"\xff\n" + b"".join(json.dumps(r).encode() + b"\n" for r in records))
+            self.assertEqual(self.payload(entries)["explorer"], detail)
+            with index.open("a", encoding="utf-8") as stream:
+                for label in ("prior", "  核对\n   数据  ", None, {}):
+                    stream.write(json.dumps({"id": tid.upper(), "thread_name": label}) + "\n")
+                stream.write('{"id":')
+            named = self.payload(entries)["explorer"]
+            self.assertEqual(named, dict(detail, sessionNames={ref: "核对 数据"}))
+            index.write_text(json.dumps({"id": tid, "thread_name": "x" * 200}), encoding="utf-8")
+            self.assertEqual(self.payload(entries)["explorer"]["sessionNames"], {ref: "x" * 96})
+
+    def test_skip_name_lookup_without_visible_public_codex_sessions(self):
+        tid = "019aaaaa-ffff-7123-8cde-123456abcdef"
+        entries = {f"codex:{tid}": {"steps": [self.step(0)]}}
+        with patch.object(engine, "codex_homes", side_effect=AssertionError("unexpected name lookup")):
+            self.assertNotIn("sessionNames", self.payload(entries, privacy=True)["explorer"])
+            self.assertNotIn("explorer", self.payload(entries, explore=False))
+            self.assertNotIn("sessionNames", self.payload({f"claude:{tid}": {"steps": [self.step(0)]}})["explorer"])
+
     def test_stable_anonymous_sessions_after_insert_and_reorder(self):
         entries = self.fixture()
         first = self.payload(entries)["explorer"]

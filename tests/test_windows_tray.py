@@ -48,7 +48,16 @@ class WindowsTrayTests(unittest.TestCase):
             return True
 
         # Enumerate only this test thread. Never post to an installed app.
-        worker = tray.start_windows_tray(opened.set, report.set, quit_app.set)
+        toggled = threading.Event()
+
+        class Panel:
+            enabled = False
+
+            def set_enabled(self, value):
+                if value:
+                    toggled.set()
+
+        worker = tray.start_windows_tray(opened.set, report.set, quit_app.set, panel=Panel(), get_update=lambda: {})
         deadline = time.monotonic() + 5
         while worker.is_alive() and not windows and time.monotonic() < deadline:
             user.EnumThreadWindows(worker.native_id, find_window, 0)
@@ -61,6 +70,11 @@ class WindowsTrayTests(unittest.TestCase):
             self.assertTrue(opened.wait(3))
             self.assertTrue(user.PostMessageW(hwnd, tray.WM_COMMAND, tray.CMD_REPORT, 0))
             self.assertTrue(report.wait(3))
+            self.assertTrue(user.PostMessageW(hwnd, tray.WM_COMMAND, tray.CMD_WIDGET, 0))
+            self.assertTrue(toggled.wait(3))
+            opened.clear()
+            self.assertTrue(user.PostMessageW(hwnd, tray.WM_TRAYICON, 1, tray.NIN_BALLOONUSERCLICK))
+            self.assertTrue(opened.wait(3))
         finally:
             user.PostMessageW(hwnd, tray.WM_COMMAND, tray.CMD_QUIT, 0)
             worker.join(3)

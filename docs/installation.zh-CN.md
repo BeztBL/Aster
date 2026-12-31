@@ -15,6 +15,8 @@
 
 两个 Mac 版本都支持 Apple 芯片和 Intel 处理器。使用 macOS 13 时，请选仅含用量看板的版本。
 
+**从 2.0.1 或更早版本升级**　请先手动下载安装一次。自 2.1.0 起，Aster 可在「个性化 → 系统 → 版本更新」中检查新版和查看更新日志。仅看板版 AI Usage Hub 不含更新提醒。
+
 ## 安装前准备
 
 - **查看用量**需要 [Python 3.9 或更高版本](https://www.python.org/downloads/)。基础看板无需安装第三方 Python 包，也无需登录 Codex。
@@ -46,6 +48,8 @@
 ### Windows
 
 如未安装 Python，可运行 `winget install Python.Python.3.12`。双击解压目录中的 `Install_AIUsageHub_Windows.bat`。安装完成后，桌面与开始菜单会出现快捷方式。单击系统托盘图标打开小窗，再选择完整看板或个性化设置。Aster 优先使用 Edge 或 Chrome 的独立应用窗口，找不到时会用默认浏览器打开。
+
+**Windows 桌面悬浮窗为可选功能。** 在「个性化 → 悬浮窗」中单独设置开机自启和桌面悬浮窗。若无法显示悬浮窗，请在运行 Aster 的 Python 环境中执行 `python -m tkinter`。如果没有打开测试窗口，请检查该环境是否安装了 Tcl/Tk 组件。其他看板功能可独立使用。
 
 **Windows 自动重启为可选功能。** 使用默认 Codex 目录时，如果安装了受支持的商店版桌面应用，并且 Aster 使用的 Python 可加载 `pywin32`，确认按钮会显示「切换并重启」。缺少这些条件时仍可手动切换。可在启动前设置 `AI_USAGE_HUB_MANUAL_RESTART=1`，始终手动重启。
 

@@ -33,6 +33,9 @@ usage_report.html
 pricing.json
 dashboard.log*
 .dashboard*
+.floating-window.json
+.release-updates.json
+.release-updates.lock
 .usage-ledger.lock
 
 # Private Codex credentials, profile metadata and local backups

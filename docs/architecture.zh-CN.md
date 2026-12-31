@@ -63,6 +63,7 @@ Python 引擎读取本机会话和导入的账单记录，逐条判断 Codex 用
 
 | 文件或目录 | 内容 |
 | --- | --- |
+| `.release-updates.json`、`.floating-window.json` | 正式版信息缓存与提醒设置，以及 Windows 悬浮窗开关和位置。 |
 | `usage_ledger_v2.json` | 会话账本，可能含原始标识、文件路径和标题。 |
 | `codex_attribution.json` | 账号或配置标识的哈希值、服务商名称、切换与观察时刻、额度窗口和重置时间。哈希值仍能关联多次记录。 |
 | `codex_profile_history.json` | 可选的 Codex 官网按日汇总。仅对已结束的日期补足高于本机记录的差额，Token 分类按权重估算。 |
@@ -95,7 +96,7 @@ python3 engine.py --import-xai-csv "usage.csv" # 导入 xAI 统一账单
 | `GEMINI_HOME`、`GEMINI_CLI_HOME` | 前者指向与 Antigravity 共用的 Gemini 目录。查找 Gemini CLI 日志时，还会检查后者下的 `.gemini` 目录。 |
 | `AI_USAGE_HUB_DSH_SESSIONS` | 指定 DeepSeek 会话目录。 |
 | `AI_USAGE_HUB_DATA_DIR` | 修改命令行及 Windows、Linux 桌面端的数据目录。macOS 原生应用会将自己的 Application Support 路径传给引擎。 |
-| `AI_USAGE_HUB_OFFLINE=1` | 禁止下载价格，使用 `--sync-or` 时也生效。登录、刷新额度和 Codex 请求仍可联网。 |
+| `AI_USAGE_HUB_OFFLINE=1` | 关闭版本检查及价格下载，使用 `--sync-or` 时也生效。登录、刷新额度和 Codex 请求仍可联网。 |
 | `AI_USAGE_HUB_MANUAL_RESTART=1` | Windows 上关闭可选的自动重启。 |
 | `AI_USAGE_HUB_PRIVACY=1` | 启用上文所述的界面及报告脱敏。 |
 

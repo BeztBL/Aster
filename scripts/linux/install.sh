@@ -21,7 +21,7 @@ chmod 700 "$DATA_DIR"
 STAGE_DIR="$(mktemp -d "$DATA_DIR/.stage.XXXXXXXX")"
 trap 'rm -rf -- "$STAGE_DIR"' EXIT
 mkdir "$STAGE_DIR/assets"
-for f in compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py desktop_app.py linux_app.py \
+for f in compat.py discovery.py gemini_usage.py codex_attribution.py engine.py release_updates.py updates.js win_tray.py desktop_app.py linux_app.py \
   desktop_accounts.py desktop_codex.py accounts.js desktop_accounts.js desktop_accounts.css \
   dashboard.html explorer.html desktop_bridge.js preferences.js cosmos.css pricing.default.json LICENSE \
   assets/app.png assets/orbit.jpg assets/alpine.jpg assets/frost.png; do

@@ -63,6 +63,7 @@ Aster keeps the original `AIUsageHub` directory to preserve existing data.
 
 | File or directory | Contents |
 | --- | --- |
+| `.release-updates.json`, `.floating-window.json` | Local release cache and preferences, and the Windows widget state and position. |
 | `usage_ledger_v2.json` | Conversation records that may include original IDs, paths and titles. |
 | `codex_attribution.json` | Hashed account or profile identifiers, provider names, switch and observation times, quota windows and resets. Hashes still link observations over time. |
 | `codex_profile_history.json` | Optional daily Codex totals. Only the gap above local usage for a completed day is added, using estimated token splits. |
@@ -95,7 +96,7 @@ python3 engine.py --import-xai-csv "usage.csv" # Import a unified xAI export
 | `GEMINI_HOME`, `GEMINI_CLI_HOME` | The former points to the Gemini directory shared with Antigravity. Gemini CLI discovery also looks in `.gemini` under the latter. |
 | `AI_USAGE_HUB_DSH_SESSIONS` | Overrides the DeepSeek session directory. |
 | `AI_USAGE_HUB_DATA_DIR` | Overrides storage for the CLI and Windows/Linux hosts. The native macOS app passes its own Application Support path to the engine. |
-| `AI_USAGE_HUB_OFFLINE=1` | Skips price downloads, even with `--sync-or`. Sign-in, quota refresh and Codex traffic can still use the network. |
+| `AI_USAGE_HUB_OFFLINE=1` | Skips release checks and price downloads, even with `--sync-or`. Sign-in, quota refresh and Codex traffic can still use the network. |
 | `AI_USAGE_HUB_MANUAL_RESTART=1` | Disable optional Windows desktop restarts. |
 | `AI_USAGE_HUB_PRIVACY=1` | Applies the display and report masking described above. |
 

@@ -55,7 +55,7 @@ if [[ "$APP_NAME" == Aster ]]; then
     plutil -replace "$key" -string Aster "$PLIST"
   done
   plutil -replace LSMinimumSystemVersion -string '14.0' "$PLIST"
-  cp "$REPO_DIR/accounts.js" "$RES_DIR/"
+  cp "$REPO_DIR/accounts.js" "$REPO_DIR/updates.js" "$REPO_DIR/release_updates.py" "$RES_DIR/"
   cp "$REPO_DIR/Sources/Accounts/LICENSE.txt" "$RES_DIR/AccountSwitcher-LICENSE.txt"
   # Keep host modules where tests/macos/run-account-ui.sh expects them.
   host_arch="$(uname -m)"

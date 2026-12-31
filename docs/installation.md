@@ -15,6 +15,8 @@ Download the archive for your system and extract it completely. The source archi
 
 Both Mac packages support Apple silicon and Intel. On macOS 13, choose the dashboard-only package.
 
+**Upgrading from 2.0.1 or earlier?** Download and install this upgrade manually. From 2.1.0 onward, Aster can check for new releases and show release notes under **Preferences → System → Updates**. The dashboard-only AI Usage Hub for Mac omits release alerts.
+
 ## What you need
 
 - **Usage dashboard** — Install [Python 3.9 or later](https://www.python.org/downloads/). The basic dashboard needs no third-party Python packages or Codex sign-in.
@@ -44,6 +46,8 @@ When upgrading Aster, the installer reloads its existing login item if it is act
 Both builds are ad hoc signed and have not been notarized by Apple. If macOS blocks launch, check the source and checksum. Leave your security settings in place. You can also build from source below.
 
 ### Windows
+
+The optional desktop widget and start at sign-in each have a switch under **Preferences → Popover**. If the widget does not appear, run `python -m tkinter` in the Python environment Aster uses. If no test window opens, check that Tcl/Tk is installed there. The dashboard works independently of the widget.
 
 If needed, install Python with `winget install Python.Python.3.12`. Double-click `Install_AIUsageHub_Windows.bat` in the extracted folder. The installer creates desktop and Start menu shortcuts. Click the system tray icon for the compact view, then choose the full dashboard or customization settings. Aster uses an Edge or Chrome app window when available and falls back to your default browser.
 

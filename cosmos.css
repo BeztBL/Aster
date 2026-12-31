@@ -752,3 +752,71 @@ html.desktop.compact body {
   .desktop #asterPicker,.desktop.compact .desk-usage {background:var(--panel);backdrop-filter:none}
   .desktop #asterPicker::backdrop {backdrop-filter:none}
 }
+
+/* Keep account and quota detail legible at the actual Edge app client size. */
+@media (max-width:899px) and (min-height:700px) {
+  .desktop.compact #asterIdentity {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px 12px;
+    padding:12px 15px 14px;border-radius:16px;
+    background:linear-gradient(120deg,#74ecd011,transparent 59%,#83b1ff16),var(--glass);
+  }
+  .desktop.compact #asterIdentity .as-ident {gap:3px 10px;grid-template-columns:auto minmax(0,1fr)}
+  .desktop.compact #asterIdentity .as-swap {
+    grid-column:2;grid-row:1;padding:7px 10px;border-radius:10px;
+    background:#a4cbff18;box-shadow:inset 0 0 0 1px #e3ecff15;color:#d4e5ff
+  }
+  .desktop.compact #asterIdentity .as-quotas {grid-column:1/-1;gap:24px}
+  .desktop.compact #asterIdentity .as-quota>span {font-size:12px}
+  .desktop.compact #asterIdentity .as-quota b {font-size:14px}
+  .desktop.compact #asterIdentity .as-quota i {height:5px}
+  .desktop.compact #asterIdentity .as-quota:first-child:not(.as-low) b {color:var(--good)}
+  .desktop.compact .hero-stat:first-child {padding-bottom:16px}
+}
+.desktop.compact :is(#openExplorer,#personalize) {border-radius:12px;font-weight:550}
+.desktop.compact #openExplorer {
+  background:linear-gradient(110deg,#8bd4ff,#b6c6ff);color:#0c203d;
+  box-shadow:inset 0 1px 0 #ffffff4d,0 6px 14px #06152f23
+}
+.desktop.compact #openExplorer:hover {filter:brightness(1.07)}
+.desktop.compact .ranges {border-radius:12px}
+.desktop.compact .range {border-radius:9px}
+.desktop.compact :is(.activity-stack,.usage-summary:has(> :not([hidden]))) {border-radius:15px}
+.desktop.compact .hero-stat+.hero-stat {border-radius:15px}
+.desktop.compact .chart-head .p-title {font-size:14px}
+.desktop.compact #floatingRow[hidden] {display:none!important}
+.windows-controls .toggle-row {min-height:42px}
+.windows-controls .caption {line-height:1.7}
+.windows-controls .switch:disabled {opacity:.6}
+.desktop:not(.compact) #layout {zoom:var(--explorer-scale,1);height:calc(100dvh / var(--explorer-scale,1))}
+
+/* Update banners and dialogs share controls in the menu, tray and explorer. */
+#releaseBanner[hidden] {display:none!important}
+#releaseBanner,.release-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#releaseBanner {
+  margin:12px var(--pad) 0;padding:9px 12px;font-size:12px;line-height:1.4;
+  background:linear-gradient(120deg,#75e4d21a,#86baff1a),var(--glass);box-shadow:var(--etched);border-radius:13px
+}
+.compact #releaseBanner {margin:0 calc(var(--pad) - 5px) 10px;gap:6px}
+#releaseBanner strong {margin-right:auto;color:var(--good);font-size:12px}
+#releaseBanner button,.release-actions button {
+  padding:7px 10px;min-width:0;color:var(--accent);font-size:12px;line-height:1.4;
+  font-weight:550;border:0;border-radius:9px;background:var(--accent-soft);cursor:pointer
+}
+#releaseBanner [data-release=dismiss] {padding-inline:4px;color:var(--sub);font-size:11px;background:none}
+.release-actions button:hover,#releaseBanner button:hover {background-color:var(--hover)}
+#releaseSettings .release-actions {margin:5px 0 10px}
+#releaseSettings .caption {margin:0}
+#releaseNotes {
+  color:var(--t);background:linear-gradient(135deg,#233858,#14213b 65%,#232a4b);border:1px solid var(--edge);
+  width:min(512px,100vw - 28px);max-height:calc(100dvh - 36px);margin:auto;padding:20px;box-sizing:border-box;
+  border-radius:19px;box-shadow:var(--etched),0 25px 65px #020c1e85
+}
+#releaseNotes::backdrop {background:#02091a87;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+#releaseNotes h2 {font-size:17px;margin:0;line-height:1.4}
+#releaseNotes .release-text {
+  margin:15px 0;padding:12px 4px 12px 0;border-block:1px solid var(--edge);color:var(--t2);
+  font-size:13px;line-height:1.72;white-space:pre-wrap;overflow-wrap:anywhere;max-height:52vh;
+  overflow:auto;overscroll-behavior:contain;user-select:text;-webkit-user-select:text
+}
+#releaseNotes .release-actions {justify-content:flex-end}
+#releaseNotes [data-release=open] {background:var(--accent);color:var(--on-accent)}

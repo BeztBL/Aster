@@ -34,15 +34,19 @@ MF_SEPARATOR = 0x00000800
 CMD_OPEN = 1001
 CMD_REPORT = 1002
 CMD_QUIT = 1003
+CMD_WIDGET = 1004
+WM_TIMER = 0x0113
+NIF_INFO = 0x10
+NIN_BALLOONUSERCLICK = WM_USER + 5
 
 
-def start_windows_tray(on_open, on_report, on_quit, tooltip="Aster - AI Usage Hub"):
+def start_windows_tray(on_open, on_report, on_quit, tooltip="Aster - AI Usage Hub", *, panel=None, get_update=None):
     """Start a background Win32 system tray icon thread on Windows. No-op on non-Windows."""
     if os.name != "nt":
         return None
     thread = threading.Thread(
         target=_run_win32_tray,
-        args=(on_open, on_report, on_quit, tooltip),
+        args=(on_open, on_report, on_quit, tooltip, panel, get_update),
         name="ai-usage-hub-tray",
         daemon=True,
     )
@@ -68,7 +72,7 @@ def _tray_open_clicks(double_click_ms):
     return accept
 
 
-def _run_win32_tray(on_open, on_report, on_quit, tooltip):
+def _run_win32_tray(on_open, on_report, on_quit, tooltip, panel=None, get_update=None):
     import ctypes
     from ctypes import wintypes
 
@@ -139,6 +143,8 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
     def show_menu(hwnd):
         menu = user32.CreatePopupMenu()
         user32.AppendMenuW(menu, MF_STRING, CMD_OPEN, "Aster · 打开面板 / Open")
+        if panel:
+            user32.AppendMenuW(menu, 8 if panel.enabled else MF_STRING, CMD_WIDGET, "桌面悬浮窗 / Floating window")
         user32.AppendMenuW(menu, MF_STRING, CMD_REPORT, "全量账本 / Full Ledger")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, CMD_QUIT, "退出 / Quit")
@@ -150,9 +156,32 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
 
     open_click = _tray_open_clicks(user32.GetDoubleClickTime())
 
+    notified = None
+
+    def balloon(title, message):
+        notice = NOTIFYICONDATAW(ctypes.sizeof(NOTIFYICONDATAW), hwnd, 1, NIF_INFO)
+        notice.szInfoTitle, notice.szInfo = title[:63], message[:255]
+        notice.dwInfoFlags = 1  # NIIF_INFO
+        return shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(notice))
+
+    def toggle_widget():
+        try:
+            panel.set_enabled(not panel.enabled)
+        except OSError:
+            balloon("Aster", "悬浮窗启动失败，请检查 Python 的 Tcl/Tk 组件。 / Check Python Tcl/Tk.")
+
     def wnd_proc(hwnd, msg, wparam, lparam):
+        nonlocal notified
+        if msg == WM_TIMER and get_update:
+            info = get_update() or {}
+            version = info.get("version")
+            if (version and version != notified and info.get("enabled") and info.get("available")
+                    and not info.get("dismissed")):
+                if balloon("Aster " + version, "有新版本，点击查看更新日志。 / Click to see what's new."):
+                    notified = version
+            return 0
         if msg == WM_TRAYICON:
-            if open_click(lparam):
+            if open_click(lparam) or lparam == NIN_BALLOONUSERCLICK:
                 threading.Thread(target=on_open, daemon=True).start()
             elif lparam == WM_RBUTTONUP:
                 show_menu(hwnd)
@@ -161,6 +190,8 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
             cmd = wparam & 0xFFFF
             if cmd == CMD_OPEN:
                 threading.Thread(target=on_open, daemon=True).start()
+            elif cmd == CMD_WIDGET and panel:
+                threading.Thread(target=toggle_widget, daemon=True).start()
             elif cmd == CMD_REPORT:
                 threading.Thread(target=on_report, daemon=True).start()
             elif cmd == CMD_QUIT:
@@ -187,6 +218,9 @@ def _run_win32_tray(on_open, on_report, on_quit, tooltip):
     hicon = custom_icon or user32.LoadIconW(None, IDI_APPLICATION)
     nid = NOTIFYICONDATAW(ctypes.sizeof(NOTIFYICONDATAW), hwnd, 1, NIF_MESSAGE | NIF_ICON | NIF_TIP, WM_TRAYICON, hicon, tooltip[:127])
     shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+    if get_update:
+        signature(user32.SetTimer, ctypes.c_size_t, wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p)
+        user32.SetTimer(hwnd, 1, 30000, None)
     try:
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:

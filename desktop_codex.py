@@ -18,6 +18,7 @@ import time
 from typing import NamedTuple, Optional
 
 from desktop_accounts import AccountError, DesktopAccounts, login_stamp, plan_type
+from release_updates import CURRENT_VERSION
 
 
 _READ_ERRORS = (AccountError, OSError, ValueError, TypeError, AttributeError, KeyError,
@@ -256,7 +257,7 @@ def _quota(executable, auth, system_proxy=None):
                 timeout.start()
                 try:
                     _write(process, {"id": 1, "method": "initialize", "params": {
-                        "clientInfo": {"name": "aster", "title": "Aster", "version": "2.0.1"}}})
+                        "clientInfo": {"name": "aster", "title": "Aster", "version": CURRENT_VERSION}}})
                     _result(process, 1)
                     _write(process, {"method": "initialized"})
                     _write(process, {"id": 2, "method": "account/rateLimits/read"})

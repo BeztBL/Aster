@@ -1,6 +1,7 @@
 """Cross-platform Windows & Linux desktop launcher, system tray host, and loopback dashboard."""
 import argparse
 from datetime import date
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -41,6 +42,7 @@ WIN_STARTUP_VBS = (
     Path(os.environ.get("APPDATA") or (Path.home() / "AppData/Roaming"))
     / "Microsoft/Windows/Start Menu/Programs/Startup/AIUsageHub.vbs"
 )
+WIN_STARTUP_LINK = WIN_STARTUP_VBS.with_name("Aster - AI Usage Hub.lnk")
 AUTOSTART = (Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") /
              "autostart/io.github.ai-usage-hub.desktop")
 SHORTCUT = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") /
@@ -60,6 +62,7 @@ STATIC = {
     "/accounts.js": ("accounts.js", "text/javascript; charset=utf-8"),
     "/desktop_accounts.js": ("desktop_accounts.js", "text/javascript; charset=utf-8"),
     "/desktop_accounts.css": ("desktop_accounts.css", "text/css; charset=utf-8"),
+    "/updates.js": ("updates.js", "text/javascript; charset=utf-8"),
     "/preferences.js": ("preferences.js", "text/javascript; charset=utf-8"),
     "/desktop_bridge.js": ("desktop_bridge.js", "text/javascript; charset=utf-8"),
     "/cosmos.css": ("cosmos.css", "text/css; charset=utf-8"),
@@ -133,22 +136,108 @@ def pythonw_executable():
     return sys.executable
 
 
+def _startup_script():
+    installed = PROGRAM / "desktop_app.py"
+    return installed if installed.is_file() else Path(__file__).resolve()
+
+
+def _legacy_startup_owned(script):
+    """Recognize only our previous login script, without executing it."""
+    if not WIN_STARTUP_VBS.is_file() or WIN_STARTUP_VBS.is_symlink():
+        return False
+    with WIN_STARTUP_VBS.open("rb") as stream:
+        text = stream.read(8193)
+    if len(text) > 8192:
+        return False
+    lines = list(filter(None, text.decode("utf-8-sig", "replace").splitlines()))
+    return (len(lines) == 2 and lines[0] == 'Set WshShell = CreateObject("WScript.Shell")'
+            and re.fullmatch(r'WshShell\.Run """[^"]+"" -B ""' + re.escape(str(script))
+                             + r'"" --background", 0, False', lines[1], re.I) is not None)
+
+
+def _windows_shortcut(link, script, *, create=False):
+    # As in the installer, use the built-in shell COM interface. Paths travel
+    # as Unicode data, never as a command or as an ANSI-encoded .vbs file.
+    command = r"""
+$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject WScript.Shell
+if ($env:ASTER_CREATE -eq '1') {
+    $sc = $shell.CreateShortcut($env:ASTER_LINK)
+    $sc.TargetPath = $env:ASTER_PYTHON
+    $sc.Arguments = $env:ASTER_ARGS
+    $sc.WorkingDirectory = $env:ASTER_DIR
+    $icon = Join-Path $env:ASTER_DIR 'assets\app.ico'
+    if (Test-Path -LiteralPath $icon) { $sc.IconLocation = $icon + ',0' }
+    $sc.Description = 'Aster - Background startup'
+    $sc.Save()
+}
+$sc = $shell.CreateShortcut($env:ASTER_LINK)
+if ($sc.Description -ne 'Aster - Background startup' -or $sc.Arguments -ne $env:ASTER_ARGS) { exit 4 }
+if ($env:ASTER_CREATE -eq '1' -and $sc.TargetPath -ne $env:ASTER_PYTHON) { exit 5 }
+"""
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    env = dict(os.environ, ASTER_CREATE="1" if create else "0", ASTER_LINK=str(link),
+               ASTER_PYTHON=pythonw_executable(), ASTER_DIR=str(script.parent),
+               ASTER_ARGS=f'-B "{script}" --background')
+    try:
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+                                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                timeout=8)
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("Windows login shortcut timed out.") from exc
+    if result.returncode == 4 and not create:
+        return False
+    if result.returncode:
+        raise OSError("Cannot access the Windows login shortcut.")
+    return True
+
+
+@lru_cache(maxsize=2)
+def _checked_shortcut(link, script, signature):
+    # The dashboard polls frequently. Recheck ownership only on disk changes.
+    try:
+        return _windows_shortcut(link, script)
+    except OSError:
+        # Avoid relaunching a blocked shell on every usage poll. Explicit
+        # changes always bypass the cache and report errors to the caller.
+        return False
+
+
 def is_autostart_enabled():
-    return WIN_STARTUP_VBS.is_file() if IS_WINDOWS else AUTOSTART.is_file()
+    if not IS_WINDOWS:
+        return AUTOSTART.is_file()
+    script = _startup_script()
+    try:
+        if _legacy_startup_owned(script):
+            return True
+        if WIN_STARTUP_LINK.is_file() and not WIN_STARTUP_LINK.is_symlink():
+            info = WIN_STARTUP_LINK.stat()
+            return _checked_shortcut(WIN_STARTUP_LINK, script, (info.st_ino, info.st_mtime_ns, info.st_size))
+    except OSError:
+        pass  # A restricted Startup folder must not break dashboard refreshes.
+    return False
 
 
 def set_windows_autostart(enabled):
-    if not enabled:
-        WIN_STARTUP_VBS.unlink(missing_ok=True)
-        return
-    target_script = (PROGRAM / "desktop_app.py") if (PROGRAM / "desktop_app.py").is_file() else Path(__file__).resolve()
-    pyw = pythonw_executable().replace('"', '""')
-    scr = str(target_script).replace('"', '""')
-    vbs = (
-        'Set WshShell = CreateObject("WScript.Shell")\r\n'
-        f'WshShell.Run """{pyw}"" -B ""{scr}"" --background", 0, False\r\n'
-    )
-    atomic_text(WIN_STARTUP_VBS, vbs, 0o644)
+    link, script = WIN_STARTUP_LINK, _startup_script()
+    owned = link.is_file() and not link.is_symlink() and _windows_shortcut(link, script)
+    if enabled:
+        if not owned and (link.exists() or link.is_symlink()):
+            raise OSError("This Windows login shortcut belongs to another application.")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=link.parent) as stage:
+            staged = Path(stage) / link.name
+            _windows_shortcut(staged, script, create=True)
+            if owned:
+                staged.replace(link)
+            else:
+                staged.rename(link)  # On Windows, never replaces an existing file.
+    elif owned:
+        link.unlink()
+    _checked_shortcut.cache_clear()
+    if _legacy_startup_owned(script):
+        WIN_STARTUP_VBS.unlink()
 
 
 def desktop_quote(path):
@@ -214,13 +303,34 @@ class Dashboard(ThreadingHTTPServer):
         self.engine_lock = threading.Lock()
         self.stopping = threading.Event()
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+        self.panel = None
+        self.update_info = None
+        self.update_lock = threading.Lock()
         self.accounts = AccountService(DATA, home)
         if IS_WINDOWS:
             from win_codex_restart import available, apply_with_restart
             if available(home):
                 self.accounts.store.apply_with_restart = apply_with_restart
 
+    def check_update(self, action):
+        import release_updates
+        with self.update_lock:
+            self.update_info = release_updates.run(action)
+            return self.update_info
+
+    def monitor_updates(self):
+        # Network access runs outside both the usage and the quota queues.
+        while not self.stopping.is_set():
+            try:
+                self.check_update("poll")
+            except (ValueError, OSError):
+                pass
+            self.stopping.wait(1800)
+
     def server_close(self):
+        self.stopping.set()
+        if self.panel:
+            self.panel.close()
         if hasattr(self, "accounts"):
             self.accounts.close()
         super().server_close()
@@ -357,6 +467,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.use_engine(self.open_explorer)
         if route.path == "/api/import":
             return self.use_engine(self.import_file)
+        if route.path == "/api/release-update":
+            try:
+                action = self.json_body(64)
+                if action not in ("check", "enable", "disable", "dismiss"):
+                    return self.reply(400, b"invalid_request")
+                return self.json(self.server.check_update(action))
+            except (ValueError, OSError):
+                return self.reply(400, b"unavailable")
+        if route.path == "/api/floating-window" and self.server.panel:
+            return self.use_engine(self.floating_window)
         if route.path == "/api/autostart":
             return self.use_engine(self.autostart)
         self.reply(404, b"Unknown route.")
@@ -389,6 +509,11 @@ class Handler(BaseHTTPRequestHandler):
                                          total_from=settings["preferences"].get("totalFrom", ""))
         payload["launchAtLogin"] = is_autostart_enabled()
         payload["desktopPreferences"] = settings
+        if self.server.panel:
+            self.server.panel.observe(payload)
+            payload["floatingWindow"] = self.server.panel.enabled
+        if self.server.update_info is not None:
+            payload["releaseUpdate"] = self.server.update_info
         self.json(payload)
 
     def json_body(self, limit):
@@ -461,6 +586,13 @@ class Handler(BaseHTTPRequestHandler):
             if staged is not None:
                 staged.unlink(missing_ok=True)
 
+    def floating_window(self):
+        enabled = self.json_body(10)
+        if type(enabled) is not bool:
+            raise ValueError("Invalid floating window setting.")
+        self.server.panel.set_enabled(enabled)
+        self.json({"enabled": self.server.panel.enabled})
+
     def autostart(self):
         value = bytearray()
         self.body(10, value.extend)
@@ -505,8 +637,8 @@ class _WorkArea(NamedTuple):
         return self.x + (self.width - w) // 2, self.y + (self.height - h) // 2, w, h
 
 
-def _windows_work_area():
-    """Return the usable bounds and effective DPI of the monitor under the pointer."""
+def _windows_work_area(point=None):
+    """Return the work area containing a saved widget position or the pointer."""
     import ctypes as ct
     from ctypes import wintypes as wt
 
@@ -528,10 +660,10 @@ def _windows_work_area():
         if not previous:
             return None
         try:
-            pt = wt.POINT()
+            pt = wt.POINT(*point) if point is not None else wt.POINT()
             # Some launches have no pointer access yet. In that case use
             # the primary monitor at (0, 0), including taskbar and DPI.
-            if not user.GetCursorPos(ct.byref(pt)):
+            if point is None and not user.GetCursorPos(ct.byref(pt)):
                 pt = wt.POINT(0, 0)
             monitor = user.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
             info = MonitorInfo(ct.sizeof(MonitorInfo))
@@ -696,11 +828,18 @@ def serve():
             atomic_text(STATE, json.dumps({"port": server.server_port, "token": server.token}))
             dash_url = f"http://127.0.0.1:{server.server_port}/#key={server.token}"
             if IS_WINDOWS and os.environ.get("AI_USAGE_HUB_NO_TRAY") != "1":
+                from win_panel import FloatingPanel
+                server.panel = FloatingPanel(DATA, server, engine.compute_payload, read_preferences,
+                                             lambda: open_dashboard_url(dash_url), _windows_work_area)
+                server.panel.restore()
                 start_windows_tray(
                     on_open=lambda: open_dashboard_url(dash_url),
                     on_report=open_local_report,
                     on_quit=server.quit,
+                    panel=server.panel,
+                    get_update=lambda: server.update_info,
                 )
+            threading.Thread(target=server.monitor_updates, name="aster-updates", daemon=True).start()
             try:
                 server.serve_forever(poll_interval=0.2)
             finally:

@@ -55,7 +55,7 @@ class DesktopGlassTests(unittest.TestCase):
         for name, mime in [
             ("", "text/html"), ("dashboard.html", "text/html"), ("explorer.html", "text/html"),
             ("preferences.js", "text/javascript"), ("desktop_bridge.js", "text/javascript"),
-            ("cosmos.css", "text/css"), ("assets/alpine.jpg", "image/jpeg"),
+            ("updates.js", "text/javascript"), ("cosmos.css", "text/css"), ("assets/alpine.jpg", "image/jpeg"),
             ("assets/orbit.jpg", "image/jpeg"), ("assets/frost.png", "image/png"),
         ]:
             with self.subTest(name=name):
@@ -78,6 +78,20 @@ class DesktopGlassTests(unittest.TestCase):
             self.request(path, body, Origin="https://example.invalid", status=403)
             self.request(path, body, Host="example.invalid", status=403)
         self.assertFalse(self.saved.exists())
+
+    def test_release_and_widget_controls_require_authentication(self):
+        self.server.panel = Mock(enabled=True)
+        for route in ("release-update", "floating-window"):
+            self.request("/api/" + route, b"true", auth=False, status=403)
+            self.request("/api/" + route, {"bad": True}, status=400)
+        self.request("/api/release-update", "https://other.invalid", status=400)
+        self.request("/api/floating-window", 1, status=400)
+        self.server.panel.set_enabled.assert_not_called()
+        self.assertTrue(self.api("floating-window", True)["enabled"])
+        self.server.panel.set_enabled.assert_called_once_with(True)
+        with patch("release_updates.run", return_value={"enabled": False}) as update:
+            self.assertFalse(self.api("release-update", "disable")["enabled"])
+            update.assert_called_once_with("disable")
 
     def test_partial_preferences_and_detail_requests(self):
         self.assertEqual(self.api("preferences"), {"preferences": {}, "lang": ""})

@@ -12,7 +12,7 @@
   if (DESKTOP) document.write('<script src="desktop_bridge.js"><\/script>');
 </script>
 <script>
-  if (window.ASTER_ACCOUNTS === true && !PREVIEW) document.write('<script src="accounts.js"><\/script>');
+  if (window.ASTER_ACCOUNTS === true && !PREVIEW) document.write('<script src="accounts.js"><\/script><script src="updates.js"><\/script>');
   if (window.AUHDesktop && window.ASTER_ACCOUNTS)
     document.write('<script src="desktop_accounts.js"><\/script>');
   if (COMPACT) {
@@ -602,7 +602,8 @@
       <div class="row mac-only" hidden><span id="lblBarScope"></span><select id="barScopeSelect" onchange="BAR_SCOPE=this.value;postAction('setBarScope', this.value)"></select></div>
       <div class="row mac-only" hidden><span id="lblBarStyle"></span><select id="barStyleSelect" onchange="BAR_STYLE=this.value;postAction('setBarStyle', this.value)"></select></div>
       <div class="row mac-only" hidden><span id="lblShowDock"></span><label class="switch"><input type="checkbox" id="dockToggle" onchange="postAction('setShowInDock', this.checked)"><span></span></label></div>
-      <div class="row"><span id="lblAutostart"></span><label class="switch"><input type="checkbox" id="launchToggle" onchange="postAction('setLaunchAtLogin', this.checked)"><span></span></label></div>
+      <div class="row"><span id="lblAutostart"></span><label class="switch"><input type="checkbox" aria-labelledby="lblAutostart" id="launchToggle" onchange="postAction('setLaunchAtLogin', this.checked)"><span></span></label></div>
+      <div id="floatingRow" class="row" hidden><span id="lblFloating"></span><label class="switch"><input type="checkbox" aria-labelledby="lblFloating" id="floatingToggle" onchange="postAction('setFloatingWindow',this.checked)"><span></span></label></div>
     </div>
     <div class="glabel" id="spSecData"></div>
     <div class="group">
@@ -1022,6 +1023,8 @@
     if (DESKTOP) {
       $('actEditPricing').textContent = LANG === 'zh' ? '下载本地价格表' : 'Download local pricing';
       $('spSecMenu').textContent = LANG === 'zh' ? '应用' : 'Application';
+      $('lblAutostart').textContent = LANG === 'zh' ? '开机自动启动' : 'Start at sign-in';
+      $('lblFloating').textContent = LANG === 'zh' ? '桌面悬浮窗' : 'Floating window';
     }
     const barScopeEl = $('barScopeSelect');
     if (barScopeEl && barScopeEl.dataset.lang !== LANG) {
@@ -1274,6 +1277,8 @@
     if (savedLang === 'zh' || savedLang === 'en') LANG = savedLang;
     applyStaticTranslations();
     $('launchToggle').checked = !!payload.launchAtLogin;
+    $('floatingRow').hidden = typeof payload.floatingWindow !== 'boolean';
+    $('floatingToggle').checked = !!payload.floatingWindow;
     if ($('dockToggle') && showInDock !== undefined) $('dockToggle').checked = !!showInDock;
     $('orSyncBadge').textContent = T().modelCount(num(payload.orModelCount));
     render();

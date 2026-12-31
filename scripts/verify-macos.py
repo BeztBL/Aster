@@ -43,7 +43,8 @@ def verify(archive, app):
     if app == "Aster":
         info.update(CFBundleName=app, CFBundleDisplayName=app, CFBundleExecutable=app,
                     LSMinimumSystemVersion="14.0")
-        resources.update({"accounts.js": "accounts.js",
+        resources.update({"accounts.js": "accounts.js", "updates.js": "updates.js",
+                          "release_updates.py": "release_updates.py",
                           "AccountSwitcher-LICENSE.txt": "Sources/Accounts/LICENSE.txt"})
     files = {base + "Resources/" + name: path for name, path in resources.items()}
     files.update({name: name for name in ("LICENSE", "README.md", "SECURITY.md")})

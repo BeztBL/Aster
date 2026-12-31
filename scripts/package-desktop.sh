@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-common=(compat.py discovery.py gemini_usage.py codex_attribution.py engine.py win_tray.py
+common=(compat.py discovery.py gemini_usage.py codex_attribution.py engine.py release_updates.py updates.js win_tray.py
         desktop_app.py desktop_accounts.py desktop_codex.py accounts.js desktop_accounts.js
         desktop_accounts.css dashboard.html explorer.html desktop_bridge.js preferences.js
         cosmos.css pricing.default.json README.md SECURITY.md LICENSE)
@@ -19,7 +19,7 @@ for platform in Windows Linux; do
 done
 win="$stage/Aster-Windows"
 mkdir -p "$win/scripts/windows"
-cp windows_app.py win_codex_restart.py Install_AIUsageHub_Windows.bat "$win/"
+cp windows_app.py win_codex_restart.py win_panel.py win_widget.py Install_AIUsageHub_Windows.bat "$win/"
 cp assets/app.ico "$win/assets/"
 cp scripts/windows/{install,uninstall}.ps1 "$win/scripts/windows/"
 linux="$stage/Aster-Linux"

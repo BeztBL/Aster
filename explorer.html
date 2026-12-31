@@ -11,7 +11,7 @@ if (location.protocol === 'http:' && !window.webkit?.messageHandlers?.bridge && 
 </script>
 <script>
 if (window.ASTER_ACCOUNTS === true && window.parent === window)
-  document.write('<script src="accounts.js"><\/script>');
+  document.write('<script src="accounts.js"><\/script><script src="updates.js"><\/script>');
 if (window.AUHDesktop && window.ASTER_ACCOUNTS)
   document.write('<script src="desktop_accounts.js"><\/script>');
 </script>
@@ -282,6 +282,72 @@ option{background:var(--panel)}
 .monthbar .pick select{min-width:105px}
 @media(max-width:1100px){.platforms{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:920px){.planintro strong{font-size:21px}.moneygrid .row{gap:4px}.moneygrid .logo{width:14px}.system .toggle-row{font-size:11.5px}}
+/* Sessions: keep exact totals visible as the selection grows below the fold. */
+.session-summary{position:sticky;top:6px;z-index:3;padding:12px 18px 16px}
+.session-head{min-height:32px;gap:4px 12px}
+.session-head h2{font-size:14px}
+.session-head .small-btn,.session-tools [aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+.session-totals{display:grid;grid-template-columns:minmax(max-content,1.3fr) minmax(max-content,1fr) 3fr;align-items:end;gap:20px;margin-top:9px}
+.session-totals strong{display:block;font-size:clamp(21px,2.35vw,35px);line-height:1.24;letter-spacing:-.03em;font-weight:615}
+.session-totals small{display:flex;align-items:center;gap:5px;font-size:11.5px;margin-bottom:4px;white-space:nowrap}
+.session-totals .dot{width:6px;height:6px}
+#sessionUSD{color:var(--good)}
+.session-parts{display:flex;justify-content:space-between;gap:10px;padding:0 0 3px 20px;border-left:1px solid var(--edge)}
+.session-parts b{font-size:13px;font-weight:570}
+.session-note{display:block;margin-top:9px;color:var(--warn)}
+.session-tools{margin:15px 0 10px;gap:7px}
+.session-search{flex:1;min-width:min(200px,100%)}
+.session-search input{width:100%;font-size:12px}
+.session-search:focus-within{border-color:var(--accent)}
+.session-search input:focus{outline:0}
+.session-search input::placeholder{color:var(--sub)}
+.session-list{padding:0}
+.session-row{display:grid;align-items:center;text-align:right;grid-template-columns:16px minmax(0,1fr) 105px 9% minmax(105px,16%) minmax(80px,12%);gap:12px;padding:12px 18px;font-size:12.5px}
+label.session-row{cursor:pointer;border-top:1px solid var(--line);scroll-margin-top:160px}
+label.session-row:hover{background:var(--hover)}
+label.session-row.chosen{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+.session-row input{width:15px;height:15px;accent-color:var(--accent);margin:0}
+.session-row small{display:block;margin-top:3px}
+.session-header{color:var(--t2);font-size:11.5px;padding-block:9px;background:#a7cefc0d}
+.session-header>:first-child{grid-column:span 2;text-align:left}
+.session-name{text-align:left;gap:10px}
+.session-name strong{font-weight:570;font-size:13px}
+.session-name .logo{width:19px;height:19px}
+.session-time,.session-steps{color:var(--t2);font-size:12px}
+.session-usage strong{font-size:13.5px;color:var(--t)}
+.session-bar{display:flex;height:4px;border-radius:5px;margin:6px 0 0 auto;width:85%;max-width:130px;overflow:hidden;background:var(--hover)}
+.session-fee{color:var(--good);font-weight:550}
+@media(max-width:1120px){
+  .session-totals{grid-template-columns:1.1fr 1fr;gap:10px}
+  .session-parts{grid-column:1/-1;border-left:0;padding:0}
+  .session-parts>div{display:flex;align-items:center;gap:6px}
+  .session-parts small{margin:0;font-size:11px}
+  .session-parts b{font-size:12px}
+  .session-row{grid-template-columns:16px minmax(0,1fr) 85px 8% 105px 75px;gap:9px;padding-inline:14px}
+  label.session-row{scroll-margin-top:185px}
+}
+@media(max-width:955px){
+  .session-parts>div{display:block}
+  .session-totals strong{font-size:22px}
+  .session-tools .field{padding-inline:9px}
+  .session-steps{display:none}
+  .session-row{grid-template-columns:15px minmax(0,1fr) 80px 105px 74px}
+}
+@media(max-width:600px){
+  .session-search{flex-basis:100%}
+  .session-summary{padding:10px 12px 12px}
+  .session-time{display:none}
+  .session-row{grid-template-columns:15px minmax(0,1fr) max(76px,23%) max(51px,15%);gap:7px;padding-inline:10px;font-size:11.5px}
+  .session-name{gap:6px}
+  .session-name .logo{display:none}
+  .session-usage strong{font-size:12px}
+  .session-totals{grid-template-columns:auto auto;justify-content:space-between}
+  .session-totals strong{font-size:clamp(16px,4.6vw,21px)}
+  .session-parts{flex-wrap:wrap}
+  .session-parts b{font-size:11px}
+  .session-fee,.session-usage strong{overflow-wrap:anywhere}
+}
+@media(max-height:500px){.session-summary{position:static}}
 </style>
 <link rel="stylesheet" href="cosmos.css">
 <script>
@@ -303,7 +369,7 @@ $('loadText').textContent=brand;
 $('loading').querySelector('b').innerHTML=P.mark();
 let data, E, offset, today, month, lang='zh', rawPrefs=window.AUH_PREFS||{}, prefs=P.normalize(rawPrefs);
 let style, dock, occluded, barScope, result, selectedRows=[], plotInfo, toastTimer, selectedMonth, previewHeight=580;
-const state={scope:'all',account:'all',model:'',session:'',range:'month',gran:'month_1d',metric:'tokens',view:'trend',
+const state={scope:'all',account:'all',model:'',sessions:new Set(),range:'month',gran:'month_1d',metric:'tokens',view:'trend',
   section:'overview',tab:'display',from:'',to:'',page:0,order:'tokens',descending:true,expanded:false,proof:'',chronological:false};
 const t=(zh,en)=>lang==='en'?en:zh;
 const int=n=>Math.round(n).toLocaleString('en-US'), money=n=>'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -325,6 +391,9 @@ function notice(msg){
 }
 const icons={
   overview:'M3 4h7v7H3z M14 4h7v4h-7z M3 15h7v5H3z M14 12h7v8h-7z',
+  floating:'M3 5h18v14H3zM12 11h6v5h-6z',
+  sessions:'M3 4h14v11H8l-5 4zM8 8h5m-5 3h3M20 8h1v13l-4-3h-6',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
   activity:'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21z M9 8h6M9 12h6',
   settings:'M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M8 4v4h4V4zM13 10v4h4v-4zM6 16v4h4v-4z',
   external:'M14 4h6v6M20 4 10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
@@ -365,7 +434,7 @@ const grains={today:['today_5m','today_15m','today_1h'],'24h':['h24_15m','h24_1h
 function rail(){
   const action=(k,name)=>`<button data-section="${k}" class="${state.section===k?'on':''}">${ic(k)}${name}</button>`;
   $('rail').innerHTML=`<div class="brand"><b>${P.mark()}</b> ${brand}</div>
-    ${action('overview',t('用量概览','Overview'))}${action('activity',t('使用明细','Activity'))}
+    ${action('overview',t('用量概览','Overview'))}${action('sessions',t('会话统计','Sessions'))}${action('activity',t('使用明细','Activity'))}
     <div class="overline">${t('平台筛选','Platforms')}</div>
     ${['all',...P.apps].map(k=>`<button data-scope="${k}" class="scope ${state.scope===k&&state.section!=='settings'?'on':''}">${logo(k)}${appName(k)}</button>`).join('')}
     <div class="spacer"></div>${action('settings',t('个性化','Preferences'))}
@@ -402,13 +471,15 @@ function filters(){
   // Include the last fraction of a second before the next local midnight.
   const until=state.range==='custom'?start(state.to)+DAY:Infinity;
   const acc=state.account==='all'?-1:E.accounts.indexOf(state.account),app=state.scope==='all'?-1:E.apps.indexOf(state.scope);
-  const model=state.model?E.models.indexOf(state.model):-1,session=state.session?E.sessions.indexOf(state.session):-1;
+  const model=state.model?E.models.indexOf(state.model):-1;
+  // Keep other sessions available to add to a selection on the Sessions page.
+  const filterSessions=state.section!=='sessions'&&state.sessions.size;
   const hasAccount=state.account!=='all';
   const matching=new Set(),rs=[];
   for(const r of E.rows){
     if(r[0]<lo||r[0]>data.asOf||r[0]>=until||(state.range==='24h'&&(r[5]&4)))continue;
     if(state.scope!=='all'&&app!==r[1]||hasAccount&&(acc<0||r[2]!==acc))continue;
-    if(state.session&&(session<0||r[4]!==session))continue;
+    if(filterSessions&&!state.sessions.has(E.sessions[r[4]]))continue;
     if(state.proof&&state.proof!==E.proofs[r[6]])continue;
     matching.add(r[3]);
     if(state.model&&r[3]!==model)continue;
@@ -423,32 +494,39 @@ function filters(){
     <input type="date" id="to" aria-label="${t('结束日','Through')}" value="${esc(state.to)}" max="${today}">
     <small>${t('含首尾两日','Inclusive')}</small></div>`:'';
   const showAccount=['codex','all'].includes(state.scope);
-  const title=`<div class="title between"><h1>${state.section==='activity'?t('使用明细','Activity'):t('用量概览','Overview')}</h1><div class="row">
+  const title=`<div class="title between"><h1>${state.section==='sessions'?t('会话统计','Sessions'):state.section==='activity'?t('使用明细','Activity'):t('用量概览','Overview')}</h1><div class="row">
     ${seg('range',rangeLabels(),state.range,'range')}${iconBtn('refresh','sync',t('立即刷新','Refresh'))}</div></div>
     ${dates}`;
   const controls=`<div class="filters row wrap">
     ${showAccount?pick('account',acctOptions,state.account,t('Codex 账号与 API','Codex account or API'),hasAccount):''}
     ${pick('model',[['',t('全部模型','All models')],...models.map(m=>[m,m])],state.model,t('模型','Model'),!!state.model)}
-    ${state.scope==='codex'||state.section==='activity'&&showAccount?pick('proof',[['',t('全部归属依据','All evidence')],...Object.entries(proofs())],state.proof,t('Codex 归属依据','Codex evidence'),!!state.proof):''}
-    ${state.session?`<button class="field active" data-do="clearSession">${ic('chat')}${esc(state.session.slice(0,6))} ${ic('close')}</button>`:''}
-    ${hasAccount||state.model||state.proof||state.session?`<button class="ghost" data-do="clearFilters">${ic('reset')}${t('重置','Reset')}</button>`:''}
+    ${state.scope==='codex'||state.section!=='overview'&&showAccount?pick('proof',[['',t('全部归属依据','All evidence')],...Object.entries(proofs())],state.proof,t('Codex 归属依据','Codex evidence'),!!state.proof):''}
+    ${filterSessions?`<button class="field active" data-do="clearSession">${ic('chat')}${filterSessions===1?esc([...state.sessions][0].slice(0,8)):int(filterSessions)+t(' 个会话',' sessions')} ${ic('close')}</button>`:''}
+    ${hasAccount||state.model||state.proof||filterSessions?`<button class="ghost" data-do="clearFilters">${ic('reset')}${t('重置','Reset')}</button>`:''}
     <span class="date-label end">${ic('calendar')}${labelDay(lo)}${labelDay(lo)!==labelDay(hi)?'  —  '+labelDay(hi):''}${state.range==='today'||state.range==='24h'?'  ·  '+labelTime(hi).slice(0,5):''}</span></div>`;
   return {title,controls};
 }
+function usageTotals(){
+  return {tokens:0,usd:0,steps:0,unpriced:0,estimated:0,parts:[0,0,0,0]};
+}
+function addUsage(stats,r){
+  const n=tokens(r);
+  stats.tokens+=n;stats.usd+=r[12];stats.steps+=r[7];
+  if(r[5]&8)stats.unpriced+=r[7];
+  if(r[5]&64)stats.estimated+=n;
+  for(let i=0;i<4;i++)stats.parts[i]+=r[8+i];
+  return n;
+}
 function summarize(){
-  const stats={tokens:0,usd:0,steps:0,uncached:0,unpriced:0,inferred:0,estimated:0,unresolved:0,
-    parts:[0,0,0,0],models:new Map(),groups:new Map(),recent:0};
+  const stats={...usageTotals(),uncached:0,inferred:0,unresolved:0,models:new Map(),groups:new Map(),recent:0};
   const sessions=new Set();
   for(const r of selectedRows){
-    const n=tokens(r);
-    stats.tokens+=n;stats.usd+=r[12];stats.uncached+=r[13];stats.steps+=r[7];
+    const n=addUsage(stats,r);
+    stats.uncached+=r[13];
     if(r[4]>=0)sessions.add(r[4]);
-    if(r[5]&8)stats.unpriced+=r[7];
-    if(r[5]&64)stats.estimated+=n;
     if(inferred(E.proofs[r[6]]))stats.inferred+=n;
     if(E.proofs[r[6]]==='unresolved')stats.unresolved+=n;
     if(!(r[5]&7)&&r[0]>data.asOf-300)stats.recent+=n;
-    for(let i=0;i<4;i++)stats.parts[i]+=r[8+i];
     const group=state.scope==='codex'?E.accounts[r[2]]:E.apps[r[1]];
     for(const [map,k] of [[stats.models,E.models[r[3]]],[stats.groups,group]]){
       if(!map.has(k))map.set(k,{k,tokens:0,usd:0,steps:0,unpriced:0,flags:0});
@@ -618,7 +696,8 @@ function chart(){
   };
   el.onmouseleave=hide;
   el.onmousemove=ev=>{
-    const rect=el.getBoundingClientRect(),{i,x,y}=locate(ev.clientX-rect.left,ev.clientY-rect.top),p=values[i];
+    const rect=el.getBoundingClientRect();
+    const {i,x,y}=locate((ev.clientX-rect.left)*w/rect.width,(ev.clientY-rect.top)*h/rect.height),p=values[i];
     if(!p)return hide();
     const tip=$('tooltip'),line=$('tipLine');
     if(grid){
@@ -658,9 +737,10 @@ function models(s){
     <span class="name"><span class="ellipsis">${esc(g.k)}</span>${track(g[state.order]/max*100,'var(--grad)')}</span>
     <span>${short(g.steps,1)}</span><span>${short(g.tokens,1)}</span><span>${amount(g)}</span></button>`).join(''):noRows()}</section>`;
 }
+const tokenLabels=()=>[t('输入','Input'),t('缓存读取','Cache read'),t('缓存写入','Cache write'),t('输出','Output')];
+const tokenColors=['var(--lav)','var(--good)','var(--blue)','var(--orange)'];
 function mix(s){
-  const parts=[t('输入','Input'),t('缓存读取','Cache read'),t('缓存写入','Cache write'),t('输出','Output')];
-  const colors=['var(--lav)','var(--good)','var(--blue)','var(--orange)'];
+  const parts=tokenLabels(),colors=tokenColors;
   const gradients=colors.map((color,i)=>`<linearGradient id="arc${i}" x1="0" y1=".8" x2=".9" y2="0">
     <stop stop-color="${color}" stop-opacity=".75"/><stop offset=".51" stop-color="${color}"/>
     <stop offset="1" stop-color="${['#e0d7fa','#b4e6e0','#b2d4f3','#f2dbbe'][i]}"/>
@@ -750,7 +830,7 @@ function entry(r,i){
   const source=acc?accountName(acc):appName(platform),name=proofs()[proof]||appName(platform);
   const sid=r[4]>=0?E.sessions[r[4]]:'';
   const fee=r[5]&8?'—':usd(r[12]),date=labelDay(r[0]),time=r[5]&7?t('按日汇总','Daily'):labelTime(r[0]);
-  const component=[t('输入','Input'),t('缓存读取','Cache read'),t('缓存写入','Cache write'),t('输出','Output'),
+  const component=[...tokenLabels(),
     t('生成图片','Images'),t('视频秒数','Video seconds'),t('输入图片','Image inputs'),t('视频输入','Video inputs')];
   const menu=`<div class="entry" data-entry="${i}">
     <span><strong>${time}</strong><small>${date}</small></span>
@@ -763,6 +843,136 @@ function entry(r,i){
     ${[8,9,10,11,14,15,16,17].map((j,k)=>k>3&&!r[j]?'':`<div>${component[k]}　<strong>${r[j].toLocaleString('en-US')}</strong></div>`).join('')}</div>
     <div class="between"><span>${esc(source)} · ${esc(model)}　${esc(describe(r))}</span><span>${t('无缓存','Uncached')}　${r[5]&8?'—':usd(r[13])}</span></div></div>`;
 }
+// Rebuild groups from the current time/platform/account/model slice. Dictionary
+// indices belong to one scan only. Selections and names use the opaque reference.
+const sessionView={query:'',key:'',only:false,order:'last',groups:[],matches:[],other:null};
+function resetSessionSearch(){
+  Object.assign(sessionView,{query:'',key:'',only:false});
+}
+function groupSessions(){
+  const groups=new Map(),other=usageTotals();
+  for(const r of selectedRows){
+    const id=E.sessions[r[4]];
+    if(!id){addUsage(other,r);continue}
+    if(!groups.has(id)){
+      const app=E.apps[r[1]],name=data.privacyMode?'':E.sessionNames?.[id];
+      groups.set(id,{...usageTotals(),id,app,name:name||'',first:r[0],models:new Set(),accounts:new Set()});
+    }
+    const g=groups.get(id);
+    addUsage(g,r);g.last=r[0];g.daily=!!(r[5]&7);
+    g.models.add(E.models[r[3]]);
+    if(r[2]>=0)g.accounts.add(E.accounts[r[2]]);
+  }
+  sessionView.other=other;
+  sessionView.groups=[...groups.values()];
+  for(const g of sessionView.groups){
+    g.source=[...g.accounts].map(accountName).join(' / ');
+    g.models=[...g.models].join(' / ');
+    g.search=[g.name,g.id,appName(g.app),g.source,g.models,labelDay(g.last)].join(' ').toLowerCase();
+  }
+}
+async function searchSessions(value){
+  // Resolve a pasted Codex thread link locally with the same scheme as engine.py.
+  const query=value.trim().toLowerCase();
+  const uuid=query.match(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/);
+  sessionView.query=value;
+  sessionView.key=query;
+  state.page=0;
+  drawSessions();
+  if(!uuid)return;
+  try{
+    const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('codex\0codex:'+uuid[0]));
+    if(sessionView.query!==value)return;
+    sessionView.key=Array.from(new Uint8Array(buf,0,12),b=>b.toString(16).padStart(2,'0')).join('');
+    if($('sessionSearch'))drawSessions();
+  }catch{
+    notice(t('当前环境不支持链接查找，请搜索会话名称或面板编号。','Search by name or panel ID. Link lookup is unavailable here.'));
+  }
+}
+function sessionsPanel(){
+  groupSessions();
+  const hint=t('搜索名称、编号、模型或粘贴 Codex 链接','Search name, ID, model or paste a Codex link');
+  return `<section class="panel session-summary" id="sessionSummary" aria-live="polite"></section>
+    <div class="session-tools row wrap">
+      <label class="field session-search">${ic('search')}<input type="search" autocomplete="off" spellcheck="false" id="sessionSearch" aria-label="${hint}" placeholder="${hint}" value="${esc(sessionView.query)}"></label>
+      ${pick('sessionOrder',[['last',t('最近活跃','Recent')],['tokens',t('Token 最多','Most tokens')],['usd',t('金额最高','Highest cost')]],sessionView.order,t('排序方式','Sort sessions'))}
+      <button class="field" data-do="onlySessions" aria-pressed="${sessionView.only}">${t('只看已选','Selected only')}</button>
+      <button class="field" data-do="selectSessions"></button>
+    </div>
+    <section class="panel session-list" id="sessionList"></section>
+    <p class="priced-note">${t('仅合计当前筛选范围内的记录。金额按 API 价格估算，实际扣费以服务商账单为准。','Totals include only matching usage in this period. API values are estimates, not billed charges.')}</p>`;
+}
+function sessionSummary(groups){
+  const s=usageTotals(),picked=state.sessions.size,other=sessionView.other;
+  for(const g of groups){
+    s.tokens+=g.tokens;s.usd+=g.usd;s.steps+=g.steps;s.unpriced+=g.unpriced;s.estimated+=g.estimated;
+    for(let i=0;i<4;i++)s.parts[i]+=g.parts[i];
+  }
+  const focus=picked?t('已选','Selected'):sessionView.key?t('匹配','Matching'):t('全部','All');
+  const n=groups.length;
+  const notes=[];
+  if(picked>n)notes.push(t(`所选中有 ${int(picked-n)} 个会话在当前筛选下无记录`,`${int(picked-n)} selected without matching usage`));
+  if(s.estimated)notes.push(t('数据库估算 ','DB estimate ')+int(s.estimated)+' tokens');
+  if(s.unpriced)notes.push(`* ${int(s.unpriced)} `+t('步未定价，未计入金额','unpriced steps excluded from value'));
+  if(other.tokens||other.usd||other.steps)notes.push(t('未关联会话，另计 ','Outside sessions ')+`${int(other.tokens)} tokens · ${amount(other)}`);
+  return `<div class="between wrap session-head">
+    <div class="row"><h2 id="sessionCount" data-value="${n}">${focus} ${int(n)} ${t('个会话',n===1?'session':'sessions')}</h2>
+      <span class="sep"></span><span class="muted" id="sessionSteps" data-value="${s.steps}">${int(s.steps)} ${t('步调用',s.steps===1?'step':'steps')}</span></div>
+    <div class="cluster">${picked?`<button class="ghost" data-do="clearSession">${ic('close')}${t('清空选择','Clear selection')}</button>
+      <button class="small-btn active" data-do="sessionActivity">${t('查看明细','View activity')}${ic('right')}</button>`:
+      `<small>${t('勾选一个或多个会话查看合计','Select one or more sessions to total their usage')}</small>`}</div>
+    </div>
+    <div class="session-totals">
+      <div><small>${t('Token 合计','Total tokens')}</small><strong id="sessionTokens" data-value="${s.tokens}">${int(s.tokens)}</strong></div>
+      <div><small>${t('等效 API 价值','API equivalent')}</small><strong id="sessionUSD" data-value="${s.usd}" title="$${s.usd.toFixed(5)}">${amount(s)}</strong></div>
+      <div class="session-parts">${tokenLabels().map((label,i)=>`<div><small><i class="dot" style="--dot:${tokenColors[i]}"></i>${label}</small><b>${int(s.parts[i])}</b></div>`).join('')}</div>
+    </div>
+    ${notes.length?`<small class="session-note">${notes.join('　·　')}</small>`:''}`;
+}
+function sessionRow(g){
+  const selected=state.sessions.has(g.id),code=g.id.slice(0,8);
+  const title=g.name||`${appName(g.app)} · ${code}`;
+  const meta=[g.name?code:'',g.models,g.source].filter(Boolean).join(' · ');
+  const time=g.daily?t('按日汇总','Daily'):labelTime(g.last).slice(0,5);
+  const date=labelDay(g.last),span=`${labelDay(g.first)} ${labelTime(g.first)} — ${date} ${labelTime(g.last)}`;
+  const breakdown=tokenLabels().map((name,i)=>name+' '+int(g.parts[i])).join(' · ');
+  return `<label class="session-row${selected?' chosen':''}">
+    <input type="checkbox" data-pick-session="${esc(g.id)}" aria-label="${esc(title)}" ${selected?'checked':''}>
+    <span class="row session-name" title="${esc([title,appName(g.app),g.id,g.models,g.source].filter(Boolean).join('\n'))}">${logo(g.app)}
+      <span class="ellipsis"><strong class="ellipsis">${esc(title)}</strong><small class="ellipsis">${esc(meta)}</small></span></span>
+    <span class="session-time" title="${g.daily?date:span}">${date}<small>${time}</small></span>
+    <span class="session-steps">${int(g.steps)}</span>
+    <span class="session-usage" title="${breakdown}"><strong>${int(g.tokens)}</strong>
+      <span class="session-bar">${g.parts.map((n,i)=>n?`<i style="flex:${n};background:${tokenColors[i]}"></i>`:'').join('')}</span></span>
+    <span class="session-fee" title="${g.unpriced?t('含未定价步骤','Includes unpriced steps'):'$'+g.usd.toFixed(5)}">${amount(g)}</span>
+  </label>`;
+}
+function drawSessions(keepRows=false){
+  const {key,order,groups,only}=sessionView;
+  const checked=g=>state.sessions.has(g.id);
+  if(!keepRows||only){
+    sessionView.matches=groups.filter(g=>(!only||checked(g))&&g.search.includes(key));
+    sessionView.matches.sort((a,b)=>b[order]-a[order]||b.last-a.last||a.id.localeCompare(b.id));
+  }
+  const list=sessionView.matches;
+  // Search narrows candidates without dropping earlier selections on other pages.
+  $('sessionSummary').innerHTML=sessionSummary(state.sessions.size?groups.filter(checked):list);
+  const select=document.querySelector('[data-do=selectSessions]'),toggle=document.querySelector('[data-do=onlySessions]');
+  select.textContent=t('全选','Select all')+` (${int(list.length)})`;
+  select.disabled=list.every(checked);toggle.disabled=!state.sessions.size;
+  toggle.setAttribute('aria-pressed',String(only));
+  if(keepRows&&!only)return;
+  const count=Math.max(1,Math.ceil(list.length/perPage));
+  state.page=Math.max(0,Math.min(state.page,count-1));
+  const first=state.page*perPage,visible=list.slice(first,first+perPage);
+  const pages=count===1?'':`<div class="between navpage"><small>${int(first+1)} – ${int(first+visible.length)} / ${int(list.length)}</small>
+    <div class="cluster">${iconBtn('prev','left',t('上一页','Previous'),!state.page)}${iconBtn('next','right',t('下一页','Next'),state.page+1===count)}</div></div>`;
+  $('sessionList').innerHTML=`<div class="session-row session-header">
+    <span>${t('会话与模型','Session & model')}</span><span class="session-time">${t('最后活跃','Last active')}</span>
+    <span class="session-steps">${t('步数','Steps')}</span><span>Tokens</span><span>USD</span>
+    </div>${visible.length?visible.map(sessionRow).join(''):`<div class="empty">${t('没有匹配的会话，试试扩大时间范围或清除筛选。','No matching sessions. Try a longer period or clear filters.')}</div>`}${pages}`;
+}
+
 function activity(){
   const s=result,rs=selectedRows,n=rs.length,count=Math.max(1,Math.ceil(n/perPage));
   state.page=Math.max(0,Math.min(state.page,count-1));
@@ -774,7 +984,7 @@ function activity(){
     ${iconBtn('prev','left',t('上一页','Previous'),!state.page)}${iconBtn('next','right',t('下一页','Next'),state.page+1===count)}</div>`;
   return `<div class="statline"><span><b>${int(n)}</b> ${t('条记录','records')}</span><span class="sep"></span>
     <span><b>${int(s.tokens)}</b> tokens</span><span class="sep"></span><span><b>${amount(s)}</b> ${t('等效价值','API value')}</span>${badges}</div>
-    <div class="between panelhd"><small>${state.session?t('已按同一会话筛选，可切换时间范围查看更早的步骤。','One conversation selected. Change the date range to see earlier steps.'):t('点会话编号查看同一对话的跨账号记录，点一行展开明细。','Select a conversation ID to follow account changes. Select a row for details.')}</small>${pages}</div>
+    <div class="between panelhd"><small>${state.sessions.size?t('仅显示所选会话在当前时段内的记录。可在「会话统计」调整选择。','Showing selected sessions in this period. Edit your selection in Sessions.'):t('点会话编号查看同一对话的跨账号记录，点一行展开明细。','Select a conversation ID to follow account changes. Select a row for details.')}</small>${pages}</div>
     <section class="panel ledger"><div class="entry header">
       <span><button data-do="chronological">${t('记录时间','Time')}${ic(state.chronological?'asc':'desc')}</button></span>
       <span>${t('来源与归属','Source & evidence')}</span><span>${t('模型','Model')}</span><span>Tokens</span><span>USD</span><span>${t('会话','Chat')}</span></div>
@@ -787,6 +997,22 @@ function activity(){
 let previewRange='today', activeFees={}, pendingSelection;
 const toggleRow=(key,label,k,on)=>`<div class="toggle-row"><span class="row">${ic(k)}${label}</span>
   <button type="button" role="switch" aria-label="${label}" aria-checked="${!!on}" data-toggle="${key}" class="switch ${on?'on':''}"></button></div>`;
+function startupControls(){
+  if(typeof data.floatingWindow!=='boolean')return '';
+  return `<section class="panel setpanel windows-controls">
+    <h2>${t('启动与桌面','Startup & desktop')}</h2>
+    ${toggleRow('launchAtLogin',t('开机自动启动','Start at sign-in'),'power',data.launchAtLogin)}
+    ${toggleRow('floatingWindow',t('桌面悬浮窗','Floating window'),'floating',data.floatingWindow)}
+    <p class="caption">${t('置顶显示今日 Token 和 5 小时剩余额度。拖动调整位置，单击打开看板。两个开关都开启后，登录 Windows 时自动显示。','Keep today’s tokens and remaining 5h quota on top. Drag to move, click to open. Turn on both switches to show at sign-in.')}</p></section>`;
+}
+function syncWindowControls(){
+  for(const key of ['launchAtLogin','floatingWindow']){
+    const el=document.querySelector('[data-toggle="'+key+'"]');
+    if(!el)continue;
+    el.setAttribute('aria-checked',String(!!data[key]));
+    el.classList.toggle('on',!!data[key]);el.disabled=false;
+  }
+}
 function displaySettings(){
   const modules=[
     ['showPayback',t('本月回本进度','Monthly payoff'),'cash'],
@@ -795,7 +1021,7 @@ function displaySettings(){
     ['showRecent',t('最近计入','Recent activity'),'clock'],
     ['showSource',t('用量来源','Usage sources'),'source'],
   ];
-  return `<div class="settings"><div class="stack">
+  return `<div class="settings"><div class="stack">${startupControls()}
     <section class="panel setpanel glass-setting">
       <div class="between"><h2><label for="glass">${t('玻璃通透度','Glass transparency')}</label></h2>
         <output for="glass" id="glassValue">${prefs.glass}%</output></div>
@@ -845,7 +1071,9 @@ function updateDisplay(){
   const frame=$('preview');if(!frame)return;
   const mark=(el,on,attr='aria-pressed')=>{el.classList.toggle('on',on);el.setAttribute(attr,String(on))};
   for(const el of document.querySelectorAll('[data-platform]'))mark(el,prefs.platforms.includes(el.dataset.platform));
-  for(const el of document.querySelectorAll('[data-toggle]'))mark(el,prefs[el.dataset.toggle],'aria-checked');
+  for(const el of document.querySelectorAll('[data-toggle]')){
+    if(P.modules.includes(el.dataset.toggle))mark(el,prefs[el.dataset.toggle],'aria-checked');
+  }
   for(const el of document.querySelectorAll('[data-preview]'))mark(el,el.dataset.preview===previewRange);
   if($('glass')!==document.activeElement){
     $('glass').value=prefs.glass;
@@ -928,9 +1156,11 @@ function systemSettings(){
       ${occluded?`<p class="caption">${t('菜单栏空间不足，已自动缩小显示。','Condensed to fit the available space.')}</p>`:''}</section>`}
     <section class="panel setpanel"><h2>${t('应用','Application')}</h2>
       ${line(t('语言','Language'),pick('lang',[['zh','简体中文'],['en','English']],lang,t('语言','Language')))}
-      ${toggleRow('launchAtLogin',t('登录时启动','Open at login'),'power',data.launchAtLogin)}
+      ${toggleRow('launchAtLogin',t('开机自动启动','Start at sign-in'),'power',data.launchAtLogin)}
+      ${typeof data.floatingWindow==='boolean'?toggleRow('floatingWindow',t('桌面悬浮窗','Floating window'),'floating',data.floatingWindow):''}
       ${desktop?'':toggleRow('showInDock',t('在 Dock 中显示','Show in Dock'),'overview',dock)}
-      ${action('quit',t('退出 ','Quit ')+brand,'close')}</section></div>
+      ${action('quit',t('退出 ','Quit ')+brand,'close')}</section>
+    ${window.AsterUpdates?'<section class="panel setpanel" id="releaseSettings"></section>':''}</div>
     <div class="stack"><section class="panel setpanel"><h2>${t('模型定价','Model prices')}</h2>
       <p class="caption">${t('OpenRouter 已收录 ','OpenRouter · ')+int(data.orModelCount||0)+t(' 个模型',' models')}</p>
       ${action('syncOpenRouter',t('同步最新价格','Sync prices'),'sync')}${action('openPricing',desktop?t('下载本地价格表','Download local pricing'):t('打开本地定价文件','Local pricing file'))}</section>
@@ -946,10 +1176,13 @@ function settings(){
 
 
 const defaults={today:'today_15m','24h':'h24_1h','7d':'d7_1d',month:'month_1d',all:'all_1d',custom:'custom_1d'};
-const resetFilters=()=>Object.assign(state,{account:'all',model:'',proof:'',session:'',page:0});
-function changeScope(k){
+function resetFilters(keepSessions=false){
+  Object.assign(state,{account:'all',model:'',proof:'',page:0});
+  if(!keepSessions){state.sessions.clear();resetSessionSearch()}
+}
+function changeScope(k,keepSessions=false){
   if(!['all',...P.apps].includes(k))return;
-  state.scope=k;resetFilters();
+  state.scope=k;resetFilters(keepSessions);
   if(state.section==='settings')state.section='overview';
 }
 function chooseRange(range,gran){
@@ -959,16 +1192,30 @@ function chooseRange(range,gran){
 function render(keepScroll=false){
   if(!data)return;
   const scroll=keepScroll?$('main').scrollTop:0;
+  const focused=keepScroll&&state.section==='sessions'?document.activeElement:null;
   rail();
   $('page').dataset.section=state.section;
   if(state.section==='settings'){
     $('page').innerHTML=settings();
+    window.AsterUpdates?.render();
     if(state.tab==='display')updateDisplay();
     if(state.tab==='plans')planResults();
   }else{
-    const {title,controls}=filters();result=summarize();
-    $('page').innerHTML=title+(state.section==='activity'?controls+activity():overview(controls));
-    if(state.section==='overview'){chart();bindMix()}
+    const {title,controls}=filters();
+    if(state.section==='sessions'){
+      $('page').innerHTML=title+controls+sessionsPanel();
+      drawSessions();
+    }else{
+      result=summarize();
+      $('page').innerHTML=title+(state.section==='activity'?controls+activity():overview(controls));
+      if(state.section==='overview'){chart();bindMix()}
+    }
+  }
+  if(focused?.id==='sessionSearch'){
+    $('sessionSearch').focus({preventScroll:true});
+    $('sessionSearch').setSelectionRange(focused.selectionStart,focused.selectionEnd);
+  }else if(focused?.dataset.pickSession){
+    document.querySelector('[data-pick-session="'+CSS.escape(focused.dataset.pickSession)+'"]')?.focus({preventScroll:true});
   }
   $('main').scrollTop=scroll;
 }
@@ -1002,6 +1249,7 @@ function changeFee(input){
 }
 // During a drag, send only the glass strength to the preview. Commit once on change.
 document.addEventListener('input',ev=>{
+  if(ev.target.id==='sessionSearch')return searchSessions(ev.target.value);
   if(ev.target.id!=='glass')return;
   const value=ev.target.valueAsNumber;
   P.applyGlass(value);
@@ -1010,6 +1258,15 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',ev=>{
   const el=ev.target,value=el.value;
+  if(el.dataset.pickSession){
+    if(el.checked)state.sessions.add(el.dataset.pickSession);
+    else state.sessions.delete(el.dataset.pickSession);
+    const keepRows=!sessionView.only;
+    if(!state.sessions.size)sessionView.only=false;
+    el.closest('.session-row').classList.toggle('chosen',el.checked);
+    return drawSessions(keepRows);
+  }
+  if(el.id==='sessionOrder'){sessionView.order=value;state.page=0;return drawSessions()}
   if(el.matches('[data-fee],[data-override]'))return changeFee(el);
   if(el.id==='glass'){prefs.glass=el.valueAsNumber;P.applyGlass(prefs.glass);return save()}
   if(el.id==='totalFrom')return setDate(value);
@@ -1043,7 +1300,7 @@ document.addEventListener('click',ev=>{
   let scroll=false;
   if(d.tab){state.section='settings';state.tab=d.tab}
   else if(d.section){state.section=d.section;state.page=0}
-  else if(d.scope)changeScope(d.scope);
+  else if(d.scope)changeScope(d.scope,state.section==='sessions');
   else if(d.account){state.scope='codex';state.account=d.account;state.page=0}
   else if(d.range)chooseRange(d.range);
   else if(d.metric||d.view||d.gran){
@@ -1053,7 +1310,7 @@ document.addEventListener('click',ev=>{
     state.descending=state.order===d.sort?!state.descending:true;state.order=d.sort;scroll=true;
   }else if('model' in d){state.model=d.model;state.section='activity';state.page=0}
   else if(d.session){
-    resetFilters();state.session=d.session;state.section='activity';
+    resetFilters();state.sessions.add(d.session);state.section='activity';
   }else if('expand' in d||'entry' in d)return expandRow(el.closest('[data-entry]'));
   else if(d.preview){previewRange=d.preview;return updateDisplay()}
   else if(d.platform){
@@ -1068,9 +1325,16 @@ document.addEventListener('click',ev=>{
   else if(d.toggle){
     const activate=el.getAttribute('aria-checked')!=='true';
     el.classList.toggle('on',activate);el.setAttribute('aria-checked',String(activate));
-    return post(d.toggle==='showInDock'?'setShowInDock':'setLaunchAtLogin',activate);
+    if(desktop)el.disabled=true;
+    return post({showInDock:'setShowInDock',floatingWindow:'setFloatingWindow',launchAtLogin:'setLaunchAtLogin'}[d.toggle],activate);
   }else if(action==='clearFilters')resetFilters();
-  else if(action==='clearSession'){state.session='';state.page=0}
+  else if(action==='selectSessions'){
+    for(const g of sessionView.matches)state.sessions.add(g.id);
+    return drawSessions();
+  }else if(action==='onlySessions'){
+    sessionView.only=!sessionView.only;state.page=0;return drawSessions();
+  }else if(action==='sessionActivity'){state.section='activity';state.page=0}
+  else if(action==='clearSession'){state.sessions.clear();sessionView.only=false;state.page=0}
   else if(action==='expand'){state.expanded=!state.expanded;scroll=true}
   else if(action==='chronological'){state.chronological=!state.chronological;state.page=0}
   else if(action==='prev'||action==='next')state.page+=action==='prev'?-1:1;
@@ -1099,12 +1363,12 @@ window.applySelection=(s={})=>{
   if(!data){pendingSelection=s;return}
   if(!s||typeof s!=='object'||!Object.keys(s).length)return;
   changeScope(s.scope||'all');
-  if(['activity','overview','settings'].includes(s.section))state.section=s.section;
+  if(['activity','overview','sessions','settings'].includes(s.section))state.section=s.section;
   if(['plans','system','display'].includes(s.section)){state.section='settings';state.tab=s.section}
   else if(s.section==='settings')state.tab='display';
   if(s.account&&s.account!=='all'&&E.accounts.includes(s.account)){state.account=s.account;state.scope='codex'}
   if(s.model&&E.models.includes(s.model))state.model=s.model;
-  if(s.session&&E.sessions.includes(s.session))state.session=s.session;
+  if(s.session&&E.sessions.includes(s.session))state.sessions.add(s.session);
   if(s.proof&&E.proofs.includes(s.proof))state.proof=s.proof;
   if(['tokens','usd'].includes(s.metric))state.metric=s.metric;
   if(['trend','grid'].includes(s.view))state.view=s.view;
@@ -1121,6 +1385,12 @@ window.updateDashboard=(payload,barStyle,showInDock,isOccluded,scope,savedLang)=
     $('loadText').textContent=t('正在读取本机用量…','Loading usage…');return;
   }
   const first=!data,previousLanguage=lang,previousMonth=month;
+  const hideNames=payload.privacyMode&&!data?.privacyMode;
+  if(hideNames){
+    // A previous search may contain an account alias or session name.
+    resetSessionSearch();
+    sessionView.groups=[];sessionView.matches=[];
+  }
   if(desktop)rawPrefs=window.AUH_PREFS||{};
   data=payload;E=data.explorer;offset=E.utcOffsetSeconds;today=labelDay(data.asOf);month=today.slice(0,7);
   if(!selectedMonth||selectedMonth===previousMonth)selectedMonth=month;
@@ -1133,11 +1403,12 @@ window.updateDashboard=(payload,barStyle,showInDock,isOccluded,scope,savedLang)=
   if(first){
     $('loading').hidden=true;$('loading').querySelector('b').replaceChildren();$('layout').hidden=false;
     if(pendingSelection){const s=pendingSelection;pendingSelection=null;return window.applySelection(s)}
-  }else if(previousLanguage===lang){
+  }else if(previousLanguage===lang&&!hideNames){
     if($('stamp'))$('stamp').textContent=data.updatedAt;
+    syncWindowControls();
     if($('preview'))return updateDisplay();
     if($('planSummary')&&previousMonth===month)return planResults();
-    if(document.activeElement?.matches('input,select'))return;
+    if(document.activeElement?.matches('input:not([data-pick-session],#sessionSearch),select'))return;
   }
   render(!first);
 };
@@ -1145,8 +1416,16 @@ desktop?.start((message,error)=>{
   if(!data&&error)$('loadText').textContent=message;
   else if(message)notice(message);
 });
+function fitExplorer(){
+  if(!desktop)return;
+  // Base scaling on the usable viewport, after Windows DPI scaling.
+  const scale=Math.max(1,Math.min(2.5,innerWidth/1500,innerHeight/900));
+  $('layout').style.setProperty('--explorer-scale',scale);
+}
+fitExplorer();
 let resize;
 window.addEventListener('resize',()=>{
+  fitExplorer();
   cancelAnimationFrame(resize);
   resize=requestAnimationFrame(()=>{if($('preview'))sizePreview();else if($('plot'))chart()});
 });
