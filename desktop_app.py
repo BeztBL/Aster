@@ -156,32 +156,14 @@ def _legacy_startup_owned(script):
 
 
 def _windows_shortcut(link, script, *, create=False):
-    # As in the installer, use the built-in shell COM interface. Paths travel
-    # as Unicode data, never as a command or as an ANSI-encoded .vbs file.
-    command = r"""
-$ErrorActionPreference = 'Stop'
-$shell = New-Object -ComObject WScript.Shell
-if ($env:ASTER_CREATE -eq '1') {
-    $sc = $shell.CreateShortcut($env:ASTER_LINK)
-    $sc.TargetPath = $env:ASTER_PYTHON
-    $sc.Arguments = $env:ASTER_ARGS
-    $sc.WorkingDirectory = $env:ASTER_DIR
-    $icon = Join-Path $env:ASTER_DIR 'assets\app.ico'
-    if (Test-Path -LiteralPath $icon) { $sc.IconLocation = $icon + ',0' }
-    $sc.Description = 'Aster - Background startup'
-    $sc.Save()
-}
-$sc = $shell.CreateShortcut($env:ASTER_LINK)
-if ($sc.Description -ne 'Aster - Background startup' -or $sc.Arguments -ne $env:ASTER_ARGS) { exit 4 }
-if ($env:ASTER_CREATE -eq '1' -and $sc.TargetPath -ne $env:ASTER_PYTHON) { exit 5 }
-"""
-    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    env = dict(os.environ, ASTER_CREATE="1" if create else "0", ASTER_LINK=str(link),
-               ASTER_PYTHON=pythonw_executable(), ASTER_DIR=str(script.parent),
-               ASTER_ARGS=f'-B "{script}" --background')
+    # Run the Unicode Shell helper in a short-lived process with its own COM apartment.
+    command = [sys.executable, "-I", "-B", str(SOURCE / "win_shortcut.py")]
+    if create:
+        command.extend(["create-startup", str(link), pythonw_executable(), str(script.parent)])
+    else:
+        command.extend(["matches-startup", str(link), str(script.parent)])
     try:
-        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
-                                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                 timeout=8)
     except subprocess.TimeoutExpired as exc:
@@ -189,7 +171,7 @@ if ($env:ASTER_CREATE -eq '1' -and $sc.TargetPath -ne $env:ASTER_PYTHON) { exit 
     if result.returncode == 4 and not create:
         return False
     if result.returncode:
-        raise OSError("Cannot access the Windows login shortcut.")
+        raise OSError(f"Cannot access the Windows login shortcut (status {result.returncode}).")
     return True
 
 

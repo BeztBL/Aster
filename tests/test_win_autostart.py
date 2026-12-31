@@ -19,7 +19,7 @@ class LoginShortcutTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "用户 & Work"
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "用户 & Work 🪐"
         self.program = root / "program"
         self.program.mkdir(parents=True)
         self.script = self.program / "desktop_app.py"
@@ -37,12 +37,14 @@ class LoginShortcutTests(unittest.TestCase):
                                  ).encode("utf-8"))
 
     def test_enable_verify_cache_and_disable(self):
-        def shell(args, *, env, **kwargs):
-            self.assertNotIn("用户", args[-1])
-            self.assertEqual(env["ASTER_ARGS"], f'-B "{self.script}" --background')
-            self.assertEqual(env["ASTER_DIR"], str(self.program))
-            if env["ASTER_CREATE"] == "1":
-                Path(env["ASTER_LINK"]).write_bytes(b"shortcut")
+        def shell(args, **kwargs):
+            self.assertEqual(args[1:3], ["-I", "-B"])
+            self.assertEqual(Path(args[3]).name, "win_shortcut.py")
+            self.assertEqual(args[-1], str(self.program))
+            if args[4] == "create-startup":
+                Path(args[5]).write_bytes(b"shortcut")
+            else:
+                self.assertEqual(args[4], "matches-startup")
             return subprocess.CompletedProcess(args, 0)
 
         with patch.object(desktop.subprocess, "run", side_effect=shell) as run:
@@ -95,3 +97,16 @@ class LoginShortcutTests(unittest.TestCase):
         desktop.set_windows_autostart(False)
         self.assertFalse(desktop.is_autostart_enabled())
         self.assertFalse(self.link.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows shell COM interface")
+    def test_desktop_shortcut_unicode_and_ownership(self):
+        self.link.parent.mkdir()
+        helper = [sys.executable, "-I", "-B", str(ROOT / "win_shortcut.py")]
+        subprocess.run([*helper, "install", str(self.link), sys.executable, str(self.program)], check=True)
+        for action, folder, expected in (("matches-old", self.program, 0),
+                                         ("matches-old", self.program.parent, 4),
+                                         ("matches-startup", self.program, 4)):
+            result = subprocess.run([*helper, action, str(self.link), str(folder)])
+            self.assertEqual(result.returncode, expected)
+        desktop.set_windows_autostart(False)
+        self.assertTrue(self.link.exists())

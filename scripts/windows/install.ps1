@@ -18,12 +18,16 @@ $ProgDir  = Join-Path $DataDir "program"
 
 function Find-Python39Plus {
     foreach ($cmd in @("py", "python", "python3")) {
-        $found = Get-Command $cmd -ErrorAction SilentlyContinue
+        $found = Get-Command $cmd -CommandType Application -ErrorAction SilentlyContinue
         if (-not $found) { continue }
-        $pyArgs = if ($cmd -eq "py") { @("-3", "-c") } else { @("-c") }
+        $pyArgs = if ($cmd -eq "py") { @("-3", "-I", "-B", "-c") } else { @("-I", "-B", "-c") }
         try {
-            $exe = & $found.Source @pyArgs "import sys; assert sys.version_info >= (3,9); print(sys.executable)" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
+            # Native stdout in Windows PowerShell can use a different code page from Python.
+            $encoded = & $found.Source @pyArgs "import base64, sys; assert sys.version_info >= (3,9); print(base64.b64encode(sys.executable.encode('utf-8')).decode('ascii'))" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $encoded) {
+                $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded.Trim()))
+                if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+            }
         } catch {}
     }
     return $null
@@ -36,11 +40,11 @@ if (-not $PyExe) {
 }
 $PyDir = Split-Path -Parent $PyExe
 $PywExe = Join-Path $PyDir "pythonw.exe"
-if (-not (Test-Path $PywExe)) { $PywExe = $PyExe }
+if (-not (Test-Path -LiteralPath $PywExe -PathType Leaf)) { $PywExe = $PyExe }
 
 $Files = @(
     "compat.py", "discovery.py", "gemini_usage.py", "codex_attribution.py", "engine.py",
-    "win_tray.py", "win_panel.py", "win_widget.py", "release_updates.py", "updates.js", "desktop_app.py", "windows_app.py", "win_codex_restart.py", "pricing.default.json", "LICENSE",
+    "win_tray.py", "win_panel.py", "win_widget.py", "win_shortcut.py", "release_updates.py", "updates.js", "desktop_app.py", "windows_app.py", "win_codex_restart.py", "pricing.default.json", "LICENSE",
     "desktop_accounts.py", "desktop_codex.py", "accounts.js", "desktop_accounts.js", "desktop_accounts.css",
     "dashboard.html", "explorer.html", "desktop_bridge.js", "preferences.js", "cosmos.css",
     "assets\app.ico", "assets\app.png", "assets\orbit.jpg", "assets\alpine.jpg", "assets\frost.png"
@@ -68,23 +72,18 @@ foreach ($f in $Files) {
 }
 
 if (-not $NoShortcuts) {
-    $Wsh = New-Object -ComObject WScript.Shell
+    $Shortcut = Join-Path $ProgDir "win_shortcut.py"
     $Targets = @(
         (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Aster - AI Usage Hub.lnk"),
         (Join-Path ([Environment]::GetFolderPath("Desktop")) "Aster - AI Usage Hub.lnk")
     )
     foreach ($lnkPath in $Targets) {
-        $sc = $Wsh.CreateShortcut($lnkPath)
-        $sc.TargetPath = $PywExe
-        $sc.Arguments = "-B `"$(Join-Path $ProgDir 'windows_app.py')`""
-        $sc.WorkingDirectory = $ProgDir
-        $sc.IconLocation = (Join-Path $ProgDir "assets\app.ico") + ",0"
-        $sc.Description = "Aster - AI usage and Codex accounts"
-        $sc.Save()
+        & $PyExe -I -B $Shortcut install $lnkPath $PywExe $ProgDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to create or verify shortcut: $lnkPath" }
         $old = Join-Path (Split-Path -Parent $lnkPath) "AI Usage Hub.lnk"
-        if ((Test-Path -LiteralPath $old) -and ($Wsh.CreateShortcut($old).Arguments -like '*windows_app.py*') -and
-            ($Wsh.CreateShortcut($old).WorkingDirectory -eq $ProgDir)) {
-            Remove-Item -LiteralPath $old -Force
+        if ((Test-Path -LiteralPath $old -PathType Leaf) -and !(Get-Item -LiteralPath $old).LinkType) {
+            & $PyExe -I -B $Shortcut matches-old $old $ProgDir
+            if ($? -and $LASTEXITCODE -eq 0) { Remove-Item -LiteralPath $old -Force }
         }
     }
 }

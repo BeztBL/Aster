@@ -164,7 +164,7 @@ jobs:
           .\Aster-Windows\scripts\windows\install.ps1 -NoLaunch -NoShortcuts
           $program = Join-Path $env:AI_USAGE_HUB_DATA_DIR "program"
           $entry = Join-Path $program "windows_app.py"
-          foreach ($name in @("win_codex_restart.py", "win_panel.py", "win_widget.py", "release_updates.py")) {
+          foreach ($name in @("win_codex_restart.py", "win_panel.py", "win_widget.py", "win_shortcut.py", "release_updates.py")) {
               if (-not (Test-Path "$program\$name")) { throw "Missing $name" }
           }
           if (-not (Test-Path "$program\assets\app.ico")) { throw "Missing application icon" }
